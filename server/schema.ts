@@ -1,5 +1,6 @@
 // What the API accepts and what MongoDB holds. The web app imports the types from here.
 import { z } from 'zod'
+import type { Attempt } from './engineer'
 
 const n = z.number().finite()
 const at = { x: n, y: n }
@@ -20,10 +21,17 @@ export const settings = z.strictObject({
 
 /** How the drawing was read, including manual corrections */
 export const setup = z.strictObject({
-  thick: z.number().int().min(1).max(16),
-  edits: z.array(z.strictObject({ type: z.enum(['erase', 'wall', 'stair']), ...line.shape })).max(2000),
+  /** 0 means the walls are drawn as two thin lines */
+  thick: z.number().int().min(0).max(16),
+  edits: z.array(z.strictObject({ type: z.enum(['erase', 'wall', 'stair', 'space']), ...line.shape })).max(2000),
   scale: line,
   metres: n.positive().max(10000).nullable(),
+  /** How lengths are typed and shown. Everything is stored in metres. */
+  unit: z.enum(['m', 'ft']).optional(),
+  /** Room names, each at a spot on the drawing in pixels. Two in one open space split it. `open` means open to the sky. */
+  names: z.array(z.strictObject({ x: n, y: n, text: z.string().min(1).max(40), open: z.boolean().optional() })).max(500).optional(),
+  /** Set once the writing has been read: by what, and whether that gave the scale */
+  read: z.strictObject({ by: z.enum(['app', 'claude']), scale: z.boolean() }).optional(),
   toggles: z.record(shortId, z.boolean()),
 })
 
@@ -57,6 +65,15 @@ export const work = z.strictObject({
 })
 
 const time = n.nonnegative().nullable()
+const riskMap = z.strictObject({ rooms: z.array(z.strictObject({ room: z.number().int().nonnegative(), ...at, lost: n.nonnegative(), clear: time })).min(1).max(2000), worst: z.number().int().nonnegative(), average: n.nonnegative() })
+/** The latest risk map of a plan, with every fix measured */
+export const risk = z.strictObject({
+  key: z.string().max(20), people: n.nonnegative(), before: riskMap, after: riskMap,
+  base: z.strictObject({ lost: n.nonnegative(), clear: time }),
+  fixes: z.array(z.strictObject({ label: z.string().max(300), required: z.boolean(), lost: n.nonnegative(), clear: time })).max(100),
+  unmeasured: z.array(z.string().max(300)).max(100),
+  patches: z.array(patch).max(200),
+})
 const count = z.number().int().nonnegative()
 export const newBurn = z.strictObject({
   label: z.string().min(1).max(60),
@@ -65,6 +82,14 @@ export const newBurn = z.strictObject({
   /** Packed recording, base64 */
   recording: z.base64(),
 })
+
+export const engineerRequest = z.strictObject({
+  /** The building as drawn, packed, and a picture of it with room numbers. Both base64. */
+  design: z.base64(), image: z.base64().max(12_000_000), size: fireSize,
+})
+/** A picture of the plan for Claude to read, base64 PNG */
+export const readRequest = z.strictObject({ image: z.base64().max(10_000_000), w: z.number().int().min(1).max(2000), h: z.number().int().min(1).max(2000) })
+export interface EngineerRun { key: string; attempts: Attempt[]; summary: string; best: number | null; cost: number; createdAt: string }
 
 export type Work = z.infer<typeof work>
 export type Setup = z.infer<typeof setup>

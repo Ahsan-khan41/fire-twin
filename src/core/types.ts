@@ -40,7 +40,10 @@ export interface Exit {
 export type EquipmentType = 'extinguisher' | 'light' | 'sign' | 'callpoint' | 'detector' | 'sprinkler'
 export interface Equipment { type: EquipmentType; x: number; y: number }
 
-export interface Room { id: number; name: string; area: number; x: number; y: number; perimeter: number }
+export interface Room {
+  /** Where its name is written on the drawing */
+  at?: { x: number; y: number }
+  id: number; name: string; area: number; x: number; y: number; perimeter: number }
 /** Opening between two rooms */
 export interface Door { a: number; b: number; x: number; y: number; width: number }
 
@@ -67,6 +70,8 @@ export interface Model {
   exits: Exit[]
   equipment: Equipment[]
   area: number
+  /** Named spaces that are open to the sky, for labels only */
+  outside?: { name: string; x: number; y: number }[]
 }
 
 export interface Patch {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import type { PlanSummary } from '../../server/schema'
 import { api } from '../api'
@@ -10,6 +10,7 @@ export function PlansPage() {
   const go = useNavigate()
   const [plans, setPlans] = useState<PlanSummary[] | null>(null)
   const [error, setError] = useState('')
+  const [doomed, setDoomed] = useState<PlanSummary | null>(null)
   const load = () => { setError(''); api.plans().then(setPlans, (e) => setError(e.message)) }
   useEffect(load, [])
   if (error) return <div className="app"><Header /><Notice title="Plans could not be loaded" text={error} retry={load} /></div>
@@ -22,7 +23,7 @@ export function PlansPage() {
           <div className="empty"><p>No plans yet. Add a floor plan to see it in 3D, check it and burn it.</p></div>
         ) : (
           <div className="card"><table>
-            <thead><tr><th>ID</th><th>Plan</th><th>Use</th><th>Checks</th><th>Burns</th><th>Last changed</th></tr></thead>
+            <thead><tr><th>ID</th><th>Plan</th><th>Use</th><th>Checks</th><th>Burns</th><th>Last changed</th><th><span className="sr">Delete</span></th></tr></thead>
             <tbody>{plans.map((p) => {
               const to = `/plans/${p.id}/${p.toFix === null ? 'setup' : 'design'}`
               return (
@@ -33,12 +34,36 @@ export function PlansPage() {
                   <td><span className={`status ${p.toFix ? 'bad' : p.toFix === 0 ? 'good' : 'none'}`}>{p.toFix === null ? 'Not checked' : p.toFix ? `${p.toFix} to fix` : 'Nothing to fix'}</span></td>
                   <td>{p.burns ? <Link to={`/plans/${p.id}/burns`} onClick={(e) => e.stopPropagation()}>{p.burns}</Link> : 0}</td>
                   <td>{when(p.updatedAt)}</td>
+                  <td className="act"><button className="icon" aria-label={`Delete ${p.name}`} title="Delete" onClick={(e) => { e.stopPropagation(); setDoomed(p) }}><Bin /></button></td>
                 </tr>
               )
             })}</tbody>
           </table></div>
         )}
       </div>
+      {doomed && <Confirm plan={doomed} close={() => setDoomed(null)} gone={() => { setPlans((q) => q!.filter((x) => x.id !== doomed.id)); setDoomed(null) }} />}
     </div>
+  )
+}
+
+const Bin = () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M4 7h16M9.500 7V4.500h5V7M6.500 7l.8 12.500h9.400l.8-12.500M10 11v5M14 11v5" /></svg>
+
+function Confirm({ plan, close, gone }: { plan: PlanSummary; close: () => void; gone: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => { ref.current!.showModal() }, [])
+  const remove = async () => {
+    setBusy(true); setError('')
+    // Already deleted in another tab counts as done.
+    try { await api.deletePlan(plan.id); gone() } catch (e) { if ((e as { status?: number }).status === 404) gone(); else { setError((e as Error).message); setBusy(false) } }
+  }
+  return (
+    <dialog ref={ref} aria-labelledby="del" onClose={close} onCancel={(e) => { if (busy) e.preventDefault() }}>
+      <h2 id="del">Delete “{plan.name}”?</h2>
+      <p>This deletes {plan.burns ? `the drawing, your changes and ${plan.burns === 1 ? 'its burn' : `its ${plan.burns} burns`}` : 'the drawing and your changes'}. It cannot be undone.</p>
+      {error && <p className="error" role="alert">{error}</p>}
+      <div><button autoFocus disabled={busy} onClick={() => ref.current!.close()}>Cancel</button><button className="danger" disabled={busy} onClick={remove}>{busy ? 'Deleting…' : 'Delete plan'}</button></div>
+    </dialog>
   )
 }

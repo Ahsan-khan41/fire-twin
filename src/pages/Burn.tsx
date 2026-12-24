@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import type { BurnSummary } from '../../server/schema'
 import { api, type Recording } from '../api'
-import { FRAME, type Result } from '../core/sim'
+import { ClipControls, count, useClip } from '../clip'
+import { FRAME } from '../core/sim'
 import { usePlan } from '../PlanLayout'
-import { BURN_NOTE, BurnTable, clock, Notice, useTitle } from '../parts'
+import { BURN_NOTE, BurnTable, CrowdNote, clock, Notice, useTitle } from '../parts'
 import { Viewer } from '../Viewer'
 
 export function BurnPage() {
@@ -30,6 +31,7 @@ export function BurnPage() {
       <aside>
         <h2>{burn ? `Burn ${burn.n}: ${burn.label}` : 'Burn'}</h2>
         <BurnTable burns={burns} current={burnId} />
+        {burn && <CrowdNote people={burn.people} />}
         <p className="hint">{BURN_NOTE}</p>
         <Link className="button primary" to={`/plans/${plan.id}/design`}>Fix it or burn it again</Link>
       </aside>
@@ -41,35 +43,17 @@ function Replay({ rec, design }: { rec: Recording; design: string }) {
   const { drawing } = usePlan()
   const host = useRef<HTMLDivElement>(null)
   const viewer = useRef<Viewer | null>(null)
-  const [t, setT] = useState(0)
-  const [playing, setPlaying] = useState(true)
-  const [speed, setSpeed] = useState(4)
-  const r = rec.result, s = r.summary, end = (r.frames - 1) * FRAME
-  const now = useRef(0)
+  const r = rec.result, s = r.summary
+  const clip = useClip((r.frames - 1) * FRAME, (t) => viewer.current?.setTime(t))
+  const { t, seek } = clip
 
   useEffect(() => {
     const v = new Viewer(host.current!)
     viewer.current = v
-    v.setScene({ model: rec.model, settings: rec.settings, walls: rec.walls, imgW: drawing.raster.w, imgH: drawing.raster.h, plan: drawing.canvas })
+    v.setScene({ model: rec.model, settings: rec.settings, walls: rec.walls, imgW: drawing.raster.w, imgH: drawing.raster.h })
     v.setResult(r)
     return () => v.dispose()
   }, [rec, r, drawing])
-  useEffect(() => {
-    if (!playing) return
-    let raf = 0, last = performance.now(), ui = 0
-    const tick = (ms: number) => {
-      now.current = Math.min(end, now.current + Math.min(0.1, Math.max(0, ms - last) / 1000) * speed)
-      last = ms
-      viewer.current?.setTime(now.current)
-      if (ms - ui > 90) { ui = ms; setT(now.current) }
-      if (now.current >= end) { setT(end); setPlaying(false); return }
-      raf = requestAnimationFrame(tick)
-    }
-    raf = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(raf)
-  }, [playing, speed, end])
-  const seek = (v: number) => { now.current = v; setT(v); viewer.current?.setTime(v) }
-
   const live = count(r, t)
   return (
     <section className="stage">
@@ -87,17 +71,9 @@ function Replay({ rec, design }: { rec: Recording; design: string }) {
         </ul>
       </div>
       <div className="dock">
-        <button className="round" aria-label={playing ? 'Pause' : 'Play'} onClick={() => { if (t >= end) seek(0); setPlaying(!playing) }}><svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden><path d={playing ? 'M3 2h3v10H3zM8 2h3v10H8z' : 'M3.500 1.500v11l9-5.500z'} /></svg></button>
-        <input type="range" aria-label="Time" min="0" max={end} step="0.5" value={t} onChange={(e) => { setPlaying(false); seek(Number(e.target.value)) }} />
-        <select aria-label="Speed" value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>{[1, 2, 4, 8].map((v) => <option key={v} value={v}>{v}×</option>)}</select>
+        <ClipControls clip={clip} />
         <Link className="button" to={design}>Back to design</Link>
       </div>
     </section>
   )
-}
-
-function count(r: Result, t: number) {
-  const f = Math.min(r.frames - 1, Math.floor(t / FRAME)), out = [0, 0, 0, 0]
-  for (let p = 0; p < r.nPeople; p++) out[r.state[f * r.nPeople + p]]++
-  return out
 }

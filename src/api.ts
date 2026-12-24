@@ -1,6 +1,9 @@
-import type { BurnSummary, NewBurn, PlanDetail, PlanSummary, Work } from '../server/schema'
+import type { EngineerEvent } from '../server/engineer'
+import type { BurnSummary, EngineerRun, NewBurn, PlanDetail, PlanSummary, Work } from '../server/schema'
+import type { Text } from './core/labels'
 import { pack, unpack } from './core/pack'
-import type { Result } from './core/sim'
+import type { Analysis, Design } from './core/risk'
+import type { FireSize, Result } from './core/sim'
 import type { Model, Settings } from './core/types'
 
 /** Everything needed to replay a burn exactly, even if the plan is changed later */
@@ -24,11 +27,32 @@ export const api = {
   plan: async (id: string): Promise<PlanDetail> => { await saving; return (await call(`/plans/${encodeURIComponent(id)}`)).json() },
   file: async (id: string) => (await call(`/plans/${encodeURIComponent(id)}/file`)).blob(),
   addPlan: async (file: Blob, name: string): Promise<PlanDetail> =>
-    (await call(`/plans?name=${encodeURIComponent(name)}`, { method: 'POST', body: file, headers: { 'Content-Type': file.type || EXT[name.split('.').pop()!.toLowerCase()] || 'application/octet-stream' } })).json(),
+    (await call(`/plans?name=${encodeURIComponent(name)}`, { method: 'POST', body: file, headers: { 'Content-Type': file.type || EXT[((file as File).name ?? name).split('.').pop()!.toLowerCase()] || 'application/octet-stream' } })).json(),
   savePlan: async (id: string, work: Work) => {
     const save = call(`/plans/${id}`, json('PUT', work))
     saving = save.catch(() => {})
     await save
+  },
+  deletePlan: async (id: string) => { await call(`/plans/${id}`, { method: 'DELETE' }) },
+  read: async (id: string, q: { image: string; w: number; h: number }): Promise<Text[]> => (await call(`/plans/${id}/read`, json('POST', q))).json(),
+  risk: async (id: string): Promise<Analysis | null> => (await call(`/plans/${id}/risk`)).json(),
+  saveRisk: async (id: string, a: Analysis) => { await call(`/plans/${id}/risk`, json('PUT', a)) },
+  ai: async (): Promise<{ on: boolean }> => (await call('/ai')).json(),
+  setAi: async (on: boolean): Promise<{ on: boolean }> => (await call('/ai', json('PUT', { on }))).json(),
+  engineerRun: async (id: string): Promise<EngineerRun | null> => (await call(`/plans/${id}/engineer`)).json(),
+  /** Runs the AI engineer, reporting each step as it happens */
+  engineer: async (id: string, q: { design: Design; size: FireSize; image: string }, on: (e: EngineerEvent) => void, signal: AbortSignal) => {
+    const r = await call(`/plans/${id}/engineer`, { ...json('POST', { ...q, design: await base64(await pack(q.design)) }), signal })
+    const read = r.body!.pipeThrough(new TextDecoderStream()).getReader()
+    let rest = '', ended = false
+    for (;;) {
+      const { done, value } = await read.read()
+      if (done) break
+      const lines = (rest + value).split('\n')
+      rest = lines.pop()!
+      for (const l of lines) if (l) { const e = JSON.parse(l) as EngineerEvent; ended ||= e.type === 'done' || e.type === 'error'; on(e) }
+    }
+    if (!ended) throw new Error('The connection to the server was lost before the AI engineer finished.')
   },
   burns: async (id: string): Promise<BurnSummary[]> => (await call(`/plans/${id}/burns`)).json(),
   addBurn: async (id: string, burn: Omit<NewBurn, 'recording'>, recording: Recording): Promise<BurnSummary> =>

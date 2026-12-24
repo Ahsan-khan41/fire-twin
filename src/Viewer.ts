@@ -1,20 +1,17 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { FRAME, type Result } from './core/sim'
-import type { EquipmentType, Exit, Model, Settings } from './core/types'
+import type { Exit, Model, Settings } from './core/types'
+import { WINDOW } from './core/hollow'
+import { badges, placeEquipment } from './equipment'
+import { floorCanvas } from './floor'
 
-export interface Scene3D { model: Model; settings: Settings; walls: Uint8Array; imgW: number; imgH: number; plan: HTMLCanvasElement }
+export interface Scene3D { model: Model; settings: Settings; walls: Uint8Array; imgW: number; imgH: number; /** Cut the walls down to see into the rooms */ cutaway?: boolean; /** Show a symbol over each piece of equipment */ badges?: boolean }
 
 const LAYERS = 18
 const PEOPLE = [0x5b8def, 0xffb020, 0x22c55e, 0xef4444].map((c) => new THREE.Color(c))
-const EQUIPMENT: Record<EquipmentType, { geo: () => THREE.BufferGeometry; color: number; y: (H: number) => number; glow?: number }> = {
-  extinguisher: { geo: () => new THREE.CylinderGeometry(0.13, 0.13, 0.6, 12), color: 0xe02020, y: () => 0.9, glow: 0x600000 },
-  light: { geo: () => new THREE.BoxGeometry(0.45, 0.12, 0.16), color: 0xfff3b0, y: (H) => H - 0.45, glow: 0xffe066 },
-  sign: { geo: () => new THREE.BoxGeometry(0.75, 0.3, 0.12), color: 0x12b45a, y: () => 2.35, glow: 0x0a8f45 },
-  callpoint: { geo: () => new THREE.BoxGeometry(0.2, 0.2, 0.12), color: 0xff3b30, y: () => 1.3, glow: 0x700000 },
-  detector: { geo: () => new THREE.CylinderGeometry(0.14, 0.1, 0.09, 16), color: 0xffffff, y: (H) => H - 0.05 },
-  sprinkler: { geo: () => new THREE.ConeGeometry(0.08, 0.14, 8), color: 0x7cc7ff, y: (H) => H - 0.08 },
-}
+/** Walls are cut down to this height in design views, so rooms and equipment are not hidden behind them */
+const CUT = 1.5
 
 export class Viewer {
   onFloor?: (x: number, y: number) => void
@@ -25,6 +22,7 @@ export class Viewer {
   private building = new THREE.Group()
   private effects = new THREE.Group()
   private marker = new THREE.Group()
+  private heat = new THREE.Group()
   private pin: THREE.Group
   private data?: Scene3D
   private result?: Result
@@ -40,6 +38,10 @@ export class Viewer {
   private time = 0
   private observer: ResizeObserver
   private shape = ''
+  private frame = { x: 0, y: 0, w: 1, d: 1 }
+  private unit = 1
+  /** Pixels on the right kept clear for the list of equipment */
+  private inset = 0
 
   constructor(private host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true })
@@ -47,13 +49,14 @@ export class Viewer {
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
     host.appendChild(this.renderer.domElement)
+    this.camera.aspect = host.clientWidth / host.clientHeight || 1
     this.scene.background = new THREE.Color(0xe9ebee)
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x9a9b9e, 2.4))
     const sun = new THREE.DirectionalLight(0xffffff, 1.7)
     sun.name = 'sun'
     sun.castShadow = true
     sun.shadow.mapSize.set(2048, 2048)
-    this.scene.add(sun, sun.target, this.building, this.effects, this.marker)
+    this.scene.add(sun, sun.target, this.building, this.effects, this.marker, this.heat)
     this.controls = new OrbitControls(this.camera, this.renderer.domElement)
     this.controls.enableDamping = true
     this.controls.maxPolarAngle = Math.PI * 0.47
@@ -83,7 +86,7 @@ export class Viewer {
       if (!w || !h) return
       this.renderer.setSize(w, h)
       this.camera.aspect = w / h
-      this.camera.updateProjectionMatrix()
+      this.fit()
     })
     this.observer.observe(host)
     const loop = () => {
@@ -99,7 +102,7 @@ export class Viewer {
     cancelAnimationFrame(this.raf)
     this.observer.disconnect()
     this.controls.dispose()
-    clear(this.building); clear(this.effects); clear(this.marker)
+    clear(this.building); clear(this.effects); clear(this.marker); clear(this.heat)
     this.renderer.dispose()
     this.renderer.forceContextLoss() // each page has its own viewer, and browsers allow only a few at once
     this.renderer.domElement.remove()
@@ -109,38 +112,48 @@ export class Viewer {
     this.data = d
     clear(this.building)
     const g = d.model.grid, H = d.settings.height
-    const W = g.w * g.cell, D = g.h * g.cell
+    const W = g.w * g.cell, D = g.h * g.cell, top = d.cutaway ? Math.min(H, CUT) : H
+    this.frame = extent(d.model)
+    this.inset = d.badges ? (this.host.clientWidth > 700 ? 200 : 50) : 0
+    this.fit()
+    // Labels shrink with the building, or they would cover a small house.
+    this.unit = Math.min(1, Math.max(0.3, Math.max(this.frame.w, this.frame.d) / 32))
+    this.pin.scale.setScalar(Math.max(0.6, this.unit))
+    const label = (t: string, x: number, y: number, z: number, c: string) => makeLabel(t, x, y, z, c, this.unit)
 
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(W * 6, D * 6), new THREE.MeshStandardMaterial({ color: 0xc3c7cd, roughness: 1 }))
     ground.rotation.x = -Math.PI / 2; ground.position.set(W / 2, -0.06, D / 2); ground.receiveShadow = true
     this.building.add(ground)
 
-    // The drawing itself is the floor, so the model can always be compared with what was uploaded.
-    const tex = new THREE.CanvasTexture(d.plan)
+    // The app draws its own floor. The uploaded picture is only a reference on the Plan page.
+    const tex = new THREE.CanvasTexture(floorCanvas(d.model, d.walls, d.imgW, d.imgH))
     tex.colorSpace = THREE.SRGBColorSpace
     tex.anisotropy = 8
     const mw = d.imgW * g.mPerPx, mh = d.imgH * g.mPerPx
-    const sheet = new THREE.Mesh(new THREE.PlaneGeometry(mw, mh), new THREE.MeshStandardMaterial({ map: tex, roughness: 1, color: 0xd9dde3 }))
+    const sheet = new THREE.Mesh(new THREE.PlaneGeometry(mw, mh), new THREE.MeshStandardMaterial({ map: tex, color: 0xc6c6c6, roughness: 0.9, alphaTest: 0.5 }))
     sheet.rotation.x = -Math.PI / 2
     sheet.position.set(mw / 2 - g.px0 * g.mPerPx, 0, mh / 2 - g.py0 * g.mPerPx)
     sheet.receiveShadow = true
     this.building.add(sheet)
+    for (const o of d.model.outside ?? []) this.building.add(makeLabel(o.name, o.x, 0.3, o.y, '#ffffff99', 0.8 * this.unit, '#62666d'))
+    for (const r of d.model.rooms) if (r.area > 1) this.building.add(makeLabel(r.name, r.x, 0.3, r.y + 0.9 * this.unit, '#ffffffd9', 0.9 * this.unit, '#33363c'))
     this.floor = sheet
 
     // Walls, with any new doorways cut out
     const cut = new Set(d.model.exits.flatMap((e) => e.cut ?? []))
-    const solid = (x: number, y: number) => {
-      if (!d.walls[y * d.imgW + x]) return false
+    const solid = (kind: number) => (x: number, y: number) => {
+      if (d.walls[y * d.imgW + x] !== kind) return false
       if (!cut.size) return true
       return !cut.has(Math.floor(((y + 0.5 - g.py0) * g.mPerPx) / g.cell) * g.w + Math.floor(((x + 0.5 - g.px0) * g.mPerPx) / g.cell))
     }
-    let boxes = rectangles(solid, d.imgW, d.imgH).map(([x, y, w, h]) => [(x - g.px0) * g.mPerPx, (y - g.py0) * g.mPerPx, w * g.mPerPx, h * g.mPerPx])
+    const metres = ([x, y, w, h]: number[]) => [(x - g.px0) * g.mPerPx, (y - g.py0) * g.mPerPx, w * g.mPerPx, h * g.mPerPx]
+    let boxes = rectangles(solid(1), d.imgW, d.imgH).map(metres)
     if (boxes.length > 9000) boxes = rectangles((x, y) => g.wall[y * g.w + x] === 1 && !cut.has(y * g.w + x), g.w, g.h).map((b) => b.map((v) => v * g.cell))
     const cap = new THREE.MeshStandardMaterial({ color: 0x55585e, roughness: 0.9 })
     const side = this.wallMat
     const walls = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), [side, side, cap, cap, side, side], boxes.length)
     const M = new THREE.Matrix4()
-    boxes.forEach(([x, y, w, h], i) => walls.setMatrixAt(i, M.makeScale(w, H, h).setPosition(x + w / 2, H / 2, y + h / 2)))
+    boxes.forEach(([x, y, w, h], i) => walls.setMatrixAt(i, M.makeScale(w, top, h).setPosition(x + w / 2, top / 2, y + h / 2)))
     walls.castShadow = walls.receiveShadow = true
     this.building.add(walls)
 
@@ -151,6 +164,13 @@ export class Viewer {
       return b
     }
     const glass = new THREE.MeshStandardMaterial({ color: 0x9ed0f5, transparent: true, opacity: 0.35, roughness: 0.1 })
+    for (const [x, y, w, h] of rectangles(solid(WINDOW), d.imgW, d.imgH).map(metres)) if (Math.max(w, h) > 0.15) {
+      const X = x + w / 2, Y = y + h / 2, up = Math.min(top, 2.1)
+      block(X, 0.45, Y, w, 0.9, h, side)
+      block(X, (0.9 + up) / 2, Y, w > h ? w : Math.min(w, 0.05), up - 0.9, w > h ? Math.min(h, 0.05) : h, glass)
+      if (top > 2.1) block(X, (top + 2.1) / 2, Y, w, top - 2.1, h, side)
+    }
+    const wood = new THREE.MeshStandardMaterial({ color: 0xb98a5a, roughness: 0.7 })
     const green = new THREE.MeshStandardMaterial({ color: 0x16a34a, emissive: 0x0b6b30 })
     const newGreen = new THREE.MeshStandardMaterial({ color: 0x34e07a, emissive: 0x12a04c })
     for (const e of d.model.exits) {
@@ -159,29 +179,37 @@ export class Viewer {
       const w = across ? e.width : 0.2, dp = across ? 0.2 : e.width
       if (!e.open) {
         block(e.x, 0.45, e.y, w, 0.9, dp, side)
-        block(e.x, 1.5, e.y, across ? w : 0.05, 1.2, across ? 0.05 : dp, glass)
-        if (H > 2.15) block(e.x, (H + 2.1) / 2, e.y, w, H - 2.1, dp, side)
+        const up = Math.min(top, 2.1)
+        block(e.x, (0.9 + up) / 2, e.y, across ? w : 0.05, up - 0.9, across ? 0.05 : dp, glass)
+        if (top > 2.15) block(e.x, (H + 2.1) / 2, e.y, w, H - 2.1, dp, side)
         continue
       }
       const mat = e.added ? newGreen : green
-      if (H > 2.2) block(e.x, (H + 2.2) / 2, e.y, w, H - 2.2, dp, side)
+      if (top > 2.2) block(e.x, (H + 2.2) / 2, e.y, w, H - 2.2, dp, side)
       block(e.x, 2.16, e.y, across ? w : 0.3, 0.1, across ? 0.3 : dp, mat)
       for (const k of [-1, 1]) block(e.x + (across ? (k * e.width) / 2 : 0), 1.08, e.y + (across ? 0 : (k * e.width) / 2), across ? 0.08 : 0.3, 2.16, across ? 0.3 : 0.08, mat)
       if (e.kind === 'stair') this.addOutsideStair(e, across, d.model, newGreen)
-      this.building.add(label(e.id, e.x, H + 0.7, e.y, e.added ? '#0f9d4a' : '#166534'))
+      this.addArrow(e, across, d.model, e.added ? 0x22c55e : 0x15803d)
+      this.building.add(label(e.added ? `New exit ${e.id}` : `Exit ${e.id}`, e.x, 3.1, e.y, e.added ? '#0f9d4a' : '#166534'))
     }
     for (const q of d.model.doors) {
       const across = this.runsAlongX(q, d.model)
-      if (q.width < 3 && H > 2.15) block(q.x, (H + 2.1) / 2, q.y, across ? q.width : 0.14, H - 2.1, across ? 0.14 : q.width, side)
+      // An open door leaf, swung into the smaller room
+      if (q.width < 1.3) {
+        const [ra, rb] = [d.model.rooms[q.a], d.model.rooms[q.b]], into = ra.area < rb.area ? ra : rb
+        const side = Math.sign(across ? into.y - q.y : into.x - q.x) || 1, tall = Math.min(2.05, top - 0.05), l = q.width * 0.94
+        block(across ? q.x - q.width / 2 + 0.03 : q.x + (side * l) / 2, tall / 2, across ? q.y + (side * l) / 2 : q.y - q.width / 2 + 0.03, across ? 0.045 : l, tall, across ? l : 0.045, wood)
+      }
+      if (q.width < 3 && top > 2.15) block(q.x, (H + 2.1) / 2, q.y, across ? q.width : 0.14, H - 2.1, across ? 0.14 : q.width, side)
     }
 
-    for (const type of Object.keys(EQUIPMENT) as EquipmentType[]) {
-      const list = d.model.equipment.filter((e) => e.type === type)
-      if (!list.length) continue
-      const k = EQUIPMENT[type]
-      const mesh = new THREE.InstancedMesh(k.geo(), new THREE.MeshStandardMaterial({ color: k.color, emissive: k.glow ?? 0x000000 }), list.length)
-      list.forEach((e, i) => mesh.setMatrixAt(i, M.makeTranslation(e.x, k.y(H), e.y)))
-      this.building.add(mesh)
+    const placed = placeEquipment(this.building, {
+      equipment: d.model.equipment, exits: d.model.exits, H, top, scale: 1 + 0.8 * this.unit, across: (e) => this.runsAlongX(e, d.model),
+      wall: (x, y) => d.walls[Math.floor(y / g.mPerPx + g.py0) * d.imgW + Math.floor(x / g.mPerPx + g.px0)] > 0,
+    })
+    if (d.badges) {
+      const many = new Set((['detector', 'sprinkler'] as const).filter((t) => placed.filter((q) => q.type === t).length > 40))
+      for (const b of badges(placed.filter((q) => !many.has(q.type as 'detector')))) this.building.add(b)
     }
 
     const sun = this.scene.getObjectByName('sun') as THREE.DirectionalLight
@@ -190,16 +218,17 @@ export class Viewer {
     Object.assign(sun.shadow.camera, { left: -span * 0.8, right: span * 0.8, top: span * 0.8, bottom: -span * 0.8, far: span * 3 })
     sun.shadow.camera.updateProjectionMatrix()
 
-    const shape = `${d.plan.width}|${W.toFixed(1)}|${D.toFixed(1)}`
+    const shape = `${d.imgW}|${W.toFixed(1)}|${D.toFixed(1)}`
     if (shape !== this.shape) { this.shape = shape; this.frameAll() }
   }
 
   frameAll() {
     if (!this.data) return
-    const g = this.data.model.grid, W = g.w * g.cell, D = g.h * g.cell
-    const span = Math.max(W / Math.min(1.7, this.camera.aspect), D)
-    this.controls.target.set(W / 2, 0, D / 2 + D * 0.03)
-    this.camera.position.set(W / 2 - span * 0.1, span * 0.84, D / 2 + span * 0.6)
+    const { x, y, w, d } = this.frame
+    const { clientWidth: W, clientHeight: V } = this.host
+    const span = Math.max((w + 3) / Math.min(1.1, ((W - this.inset) / V || 1) * 0.76), d + 3) * 1.12
+    this.controls.target.set(x, 0, y + span * 0.03)
+    this.camera.position.set(x - span * 0.08, span * 0.95, y + span * 0.55)
   }
 
   private runsAlongX(e: { x: number; y: number; width: number }, m: Model) {
@@ -230,7 +259,7 @@ export class Viewer {
       m.castShadow = true
       this.building.add(m)
     }
-    this.building.add(label(e.id, e.x, H + 0.7, e.y, e.open ? '#166534' : '#475569'))
+    this.building.add(makeLabel(`Stair ${e.id}`, e.x, Math.min(H, 2.6) + 0.7, e.y, e.open ? '#166534' : '#475569', this.unit))
   }
 
   private addOutsideStair(e: Exit, across: boolean, m: Model, mat: THREE.Material) {
@@ -245,22 +274,75 @@ export class Viewer {
     }
   }
 
+  /** A green arrow on the floor pointing out through the exit */
+  private addArrow(e: Exit, across: boolean, m: Model, color: number) {
+    const g = m.grid, inside = (x: number, y: number) => g.inside[Math.floor(y / g.cell) * g.w + Math.floor(x / g.cell)] === 1
+    const sign = across ? (inside(e.x, e.y + 0.6) ? -1 : 1) : inside(e.x + 0.6, e.y) ? -1 : 1
+    const s = new THREE.Shape()
+    s.moveTo(-0.16, -0.8); s.lineTo(0.16, -0.8); s.lineTo(0.16, 0.3); s.lineTo(0.42, 0.3); s.lineTo(0, 0.85); s.lineTo(-0.42, 0.3); s.lineTo(-0.16, 0.3)
+    const a = new THREE.Mesh(new THREE.ShapeGeometry(s), new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }))
+    a.rotation.x = Math.PI / 2
+    a.rotation.z = across ? (sign > 0 ? 0 : Math.PI) : sign > 0 ? -Math.PI / 2 : Math.PI / 2
+    a.position.set(e.x + (across ? 0 : sign * 0.35), 0.04, e.y + (across ? sign * 0.35 : 0))
+    this.building.add(a)
+  }
+
+  /** Centres the view in the part of the stage that the list does not cover */
+  private fit() {
+    const { clientWidth: w, clientHeight: h } = this.host
+    if (w && h) this.camera.setViewOffset(w, h, this.inset / 2, 0, w, h)
+    this.camera.updateProjectionMatrix()
+  }
+
   setFire(p: { x: number; y: number } | null) {
     this.pin.visible = !!p && !this.result
     if (p) this.pin.position.set(p.x, 0, p.y)
   }
 
   /** Points at the place a finding is about */
-  setMarker(p: { x: number; y: number } | null) {
+  setMarker(at: { x: number; y: number } | { x: number; y: number }[] | null) {
     clear(this.marker)
-    if (!p) return
-    const H = this.data?.settings.height ?? 3
+    const H = 2.6, r = Math.max(0.5, this.unit)
     const mat = new THREE.MeshBasicMaterial({ color: 0xffd60a, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthTest: false })
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.8, 1.05, 48), mat)
+    for (const p of [at ?? []].flat()) {
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.8 * r, 1.05 * r, 48), mat)
     ring.rotation.x = -Math.PI / 2; ring.position.set(p.x, 0.1, p.y); ring.renderOrder = 20
     const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, H + 2, 8), mat)
     beam.position.set(p.x, (H + 2) / 2, p.y); beam.renderOrder = 20
     this.marker.add(ring, beam)
+    }
+  }
+
+  /** Colours each room's floor and writes a figure over it. Rooms still being worked out are left out of `rooms`. */
+  setHeat(rooms: { room: number; x: number; y: number; color: string; text: string; strong?: boolean }[] | null) {
+    this.heat.traverse((o) => { if (o instanceof THREE.Mesh) { (o.material as THREE.MeshBasicMaterial).map?.dispose(); (o.material as THREE.Material).dispose() } })
+    clear(this.heat)
+    if (!rooms || !this.data) return
+    const g = this.data.model.grid, px = new Uint8Array(g.w * g.h * 4)
+    const by = new Map(rooms.map((r) => [r.room, new THREE.Color(r.color).convertLinearToSRGB()]))
+    for (let i = 0; i < g.room.length; i++) {
+      const c = by.get(g.room[i])
+      if (c) px.set([c.r * 255, c.g * 255, c.b * 255, 215], i * 4)
+    }
+    const tex = new THREE.DataTexture(px, g.w, g.h, THREE.RGBAFormat)
+    tex.colorSpace = THREE.SRGBColorSpace
+    tex.needsUpdate = true
+    const geo = new THREE.PlaneGeometry(g.w * g.cell, g.h * g.cell)
+    geo.rotateX(Math.PI / 2) // facing down keeps the texture the same way round as the grid
+    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, depthWrite: false }))
+    m.position.set((g.w * g.cell) / 2, 0.03, (g.h * g.cell) / 2)
+    this.heat.add(m)
+    for (const r of rooms) if (r.text) this.heat.add(makeLabel(r.text, r.x, 1.2, r.y, r.strong ? '#17181a' : '#3c3f45', this.unit * (r.strong ? 1.35 : 1)))
+  }
+
+  /** Moves this view with another one */
+  follow(other: Viewer) {
+    const link = (a: Viewer, b: Viewer) => a.controls.addEventListener('change', () => {
+      if (b.camera.position.distanceToSquared(a.camera.position) + b.controls.target.distanceToSquared(a.controls.target) < 1e-6) return
+      b.camera.position.copy(a.camera.position); b.controls.target.copy(a.controls.target)
+      b.controls.update()
+    })
+    link(this, other); link(other, this)
   }
 
   setResult(r: Result | null) {
@@ -399,6 +481,7 @@ export class Viewer {
 function clear(g: THREE.Group) {
   g.traverse((o) => {
     const m = o as THREE.Mesh
+    if (m.isMesh && !Array.isArray(m.material)) (m.material as THREE.MeshStandardMaterial).map?.dispose()
     if (m.geometry && !(o instanceof THREE.Sprite)) m.geometry.dispose()
     if (o instanceof THREE.Sprite) { o.material.map?.dispose(); o.material.dispose() }
   })
@@ -436,17 +519,27 @@ function flameTexture() {
   return new THREE.CanvasTexture(c)
 }
 
-function label(text: string, x: number, y: number, z: number, color: string) {
-  const c = document.createElement('canvas')
-  c.width = 128; c.height = 64
-  const q = c.getContext('2d')!
+function makeLabel(text: string, x: number, y: number, z: number, color: string, size = 1, ink = '#fff') {
+  const c = document.createElement('canvas'), q = c.getContext('2d')!, font = '600 34px system-ui'
+  q.font = font
+  c.width = Math.max(128, Math.ceil(q.measureText(text).width) + 56); c.height = 64
   q.fillStyle = color
-  q.beginPath(); q.roundRect(8, 6, 112, 52, 12); q.fill()
-  q.fillStyle = '#fff'; q.font = '600 34px system-ui'; q.textAlign = 'center'; q.textBaseline = 'middle'
-  q.fillText(text, 64, 34)
+  q.beginPath(); q.roundRect(8, 6, c.width - 16, 52, 12); q.fill()
+  q.fillStyle = ink; q.font = font; q.textAlign = 'center'; q.textBaseline = 'middle'
+  q.fillText(text, c.width / 2, 34)
   const t = new THREE.CanvasTexture(c)
   t.colorSpace = THREE.SRGBColorSpace
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false }))
-  s.scale.set(1.9, 0.95, 1); s.position.set(x, y, z); s.renderOrder = 30
+  s.scale.set((0.95 * size * c.width) / 64, 0.95 * size, 1); s.position.set(x, y, z); s.renderOrder = 30
   return s
+}
+
+/** Middle and size of the building itself, without the empty ground around it */
+function extent({ grid: g }: Model) {
+  let x0 = g.w, x1 = 0, y0 = g.h, y1 = 0
+  for (let i = 0; i < g.wall.length; i++) if (g.wall[i]) {
+    const x = i % g.w, y = (i / g.w) | 0
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y
+  }
+  return { x: ((x0 + x1 + 1) / 2) * g.cell, y: ((y0 + y1 + 1) / 2) * g.cell, w: (x1 - x0 + 1) * g.cell, d: (y1 - y0 + 1) * g.cell }
 }

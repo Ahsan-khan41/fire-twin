@@ -3,7 +3,13 @@ import { finished } from 'node:stream/promises'
 import express, { type NextFunction, type Request, type Response } from 'express'
 import { GridFSBucket, MongoError, type Db, type ObjectId } from 'mongodb'
 import { z } from 'zod'
-import { newBurn, work, type BurnSummary, type PlanDetail, type PlanSummary, type Work } from './schema'
+import { unpack } from '../src/core/pack'
+import { analysisKey, type Design } from '../src/core/risk'
+import { claudeFrom, type Claude } from './claude'
+import { engineer, explain, type EngineerEvent } from './engineer'
+import { burnPool } from './pool'
+import { readPlan } from './read'
+import { engineerRequest, newBurn, readRequest, risk, work, type BurnSummary, type EngineerRun, type PlanDetail, type PlanSummary, type Work } from './schema'
 
 interface PlanDoc { _id: string; name: string; fileId: ObjectId; fileType: string; work: Work | null; burns: number; createdAt: Date; updatedAt: Date }
 interface BurnDoc extends Omit<BurnSummary, 'id' | 'createdAt'> { _id: string; recordingId: ObjectId; createdAt: Date }
@@ -13,8 +19,10 @@ const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/
 
 class HttpError extends Error { constructor(public status: number, message: string) { super(message) } }
 
-export function createApi(db: Db) {
+export function createApi(db: Db, claude: () => Claude = claudeFrom) {
   const plans = db.collection<PlanDoc>('plans'), burns = db.collection<BurnDoc>('burns')
+  const risks = db.collection<z.infer<typeof risk> & { _id: string }>('risks')
+  const app = db.collection<{ _id: 'app'; ai: boolean }>('settings'), runs = db.collection<EngineerRun & { _id: string }>('engineerRuns')
   const files = new GridFSBucket(db, { bucketName: 'planFiles' }), recordings = new GridFSBucket(db, { bucketName: 'recordings' })
 
   // Built on first use, so the server can start before MongoDB does.
@@ -77,6 +85,86 @@ export function createApi(db: Db) {
     const r = await plans.updateOne({ _id: req.params.id }, { $set: { work: work.parse(req.body), updatedAt: new Date() } })
     if (!r.matchedCount) throw new HttpError(404, 'There is no plan with this ID.')
     res.status(204).end()
+  })
+
+  // The plan goes first, so a half-finished delete never leaves a plan that cannot be opened.
+  api.delete('/plans/:id', async (req, res) => {
+    const _id = req.params.id, p = await plans.findOneAndDelete({ _id })
+    if (!p) throw new HttpError(404, 'There is no plan with this ID.')
+    const old = await burns.find({ planId: _id }, { projection: { recordingId: 1 } }).toArray()
+    await Promise.all([
+      burns.deleteMany({ planId: _id }), risks.deleteOne({ _id }), runs.deleteOne({ _id }),
+      ...[[files, p.fileId] as const, ...old.map((b) => [recordings, b.recordingId] as const)].map(([b, id]) => b.delete(id).catch(() => {})), // already gone is fine
+    ])
+    res.status(204).end()
+  })
+
+  // One per plan: a new analysis replaces the last. The key inside says which design it belongs to.
+  api.get('/plans/:id/risk', async (req, res) => {
+    await getPlan(req.params.id)
+    res.json(await risks.findOne({ _id: req.params.id }, { projection: { _id: 0 } }))
+  })
+  api.put('/plans/:id/risk', express.json({ limit: '10mb' }), async (req, res) => {
+    const r = risk.parse(req.body)
+    await getPlan(req.params.id)
+    await risks.replaceOne({ _id: req.params.id }, r, { upsert: true })
+    res.status(204).end()
+  })
+
+  // --- AI engineer: off until someone turns it on, and checked here so nothing is sent to Claude before that
+  const aiOn = async () => (await app.findOne({ _id: 'app' }))?.ai === true
+  api.get('/ai', async (_req, res) => { res.json({ on: await aiOn() }) })
+  api.put('/ai', express.json(), async (req, res) => {
+    const { on } = z.strictObject({ on: z.boolean() }).parse(req.body)
+    await app.updateOne({ _id: 'app' }, { $set: { ai: on } }, { upsert: true })
+    res.json({ on })
+  })
+  api.post('/plans/:id/read', express.json({ limit: '12mb' }), async (req, res) => {
+    if (!(await aiOn())) throw new HttpError(403, 'AI is turned off.')
+    const q = readRequest.parse(req.body)
+    await getPlan(req.params.id)
+    const stop = new AbortController()
+    res.on('close', () => stop.abort())
+    try { res.json(await readPlan({ ...claude(), ...q, signal: stop.signal })) } catch (e) {
+      if (stop.signal.aborted) return
+      console.error('Reading a plan:', (e as Error)?.message)
+      throw new HttpError(502, explain(e))
+    }
+  })
+  api.get('/plans/:id/engineer', async (req, res) => {
+    await getPlan(req.params.id)
+    res.json(await runs.findOne({ _id: req.params.id }, { projection: { _id: 0 } }))
+  })
+  let working = false
+  api.post('/plans/:id/engineer', express.json({ limit: '40mb' }), async (req, res) => {
+    if (!(await aiOn())) throw new HttpError(403, 'AI is turned off.')
+    const q = engineerRequest.parse(req.body)
+    const { _id } = await getPlan(req.params.id)
+    const drawn = await unpack<Design>(Buffer.from(q.design, 'base64')).catch(() => null)
+    const g = drawn?.model?.grid
+    if (!drawn || !g || g.room?.length !== g.w * g.h || g.inside?.length !== g.w * g.h || !drawn.model.rooms.length) throw new HttpError(400, 'The building could not be read.')
+    if (working) throw new HttpError(409, 'The AI engineer is already working on a design. Wait for it to finish.')
+    working = true
+    const stop = new AbortController(), pool = burnPool()
+    res.on('close', () => { stop.abort(); pool.close() })
+    res.set('Content-Type', 'application/x-ndjson')
+    const record: EngineerRun = { key: analysisKey(drawn, [], q.size), attempts: [], summary: '', best: null, cost: 0, createdAt: new Date().toISOString() }
+    const emit = (e: EngineerEvent) => {
+      if (e.type === 'attempt') record.attempts.push(e.attempt)
+      if (e.type === 'done') Object.assign(record, { summary: e.summary, best: e.best, cost: e.cost })
+      if (!res.writableEnded) res.write(JSON.stringify(e) + '\n')
+    }
+    try {
+      await engineer({ ...claude(), drawn, size: q.size, image: q.image, run: pool.run, signal: stop.signal, emit })
+    } catch (e) {
+      if (!stop.signal.aborted) { console.error('AI engineer:', (e as Error)?.message); emit({ type: 'error', message: explain(e) }) }
+    } finally { pool.close(); working = false }
+    // Kept even if it stopped early, because the tests already done were paid for.
+    if (record.attempts.length) {
+      record.best ??= record.attempts.filter((a) => a.best).at(-1)!.n
+      await runs.replaceOne({ _id }, record, { upsert: true }).catch((e) => console.error('AI engineer run not saved:', e.message))
+    }
+    res.end()
   })
 
   api.get('/plans/:id/burns', async (req, res) => {

@@ -1,7 +1,7 @@
 import { useEffect, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router'
 import type { BurnSummary } from '../server/schema'
-import type { Summary } from './core/sim'
+import { MAX_PEOPLE, type Summary } from './core/sim'
 
 export const clock = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`
 export const shortId = (id: string) => id.slice(0, 8).toUpperCase()
@@ -50,4 +50,7 @@ export function BurnTable({ burns, current, dates }: { burns: BurnSummary[]; cur
     </table>
   )
 }
+/** A burn follows a limited crowd, so a bigger one must never look as if everyone in it got out. */
+export const CrowdNote = ({ people }: { people: number }) => people > MAX_PEOPLE
+  ? <p className="error">Only {MAX_PEOPLE} of the {people.toLocaleString('en')} people on this floor were simulated. Real queues at the exits would be longer, so do not read this as everyone getting out.</p> : null
 export const BURN_NOTE = 'Each burn runs 5 times with different people; ranges show the spread. This compares designs. It does not predict a real fire.'

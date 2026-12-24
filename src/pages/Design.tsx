@@ -2,11 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, useNavigate } from 'react-router'
 import { api } from '../api'
 import { check, fixAll, people as headcount } from '../core/rules'
-import { FIRES, type Burn, type FireSize } from '../core/sim'
+import { FIRES, type FireSize } from '../core/sim'
 import type { Finding, Model, Patch, Settings } from '../core/types'
 import { usePlan, type Ctx } from '../PlanLayout'
+import { Pool } from '../pool'
 import { useTitle } from '../parts'
 import { Viewer } from '../Viewer'
+import { Symbol, SYMBOLS, type SymbolType } from '../icons'
 
 export function DesignPage() {
   const ctx = usePlan()
@@ -19,7 +21,7 @@ function Design({ plan, drawing, walls, work, update, flush, model, settings }: 
   const go = useNavigate()
   const host = useRef<HTMLDivElement>(null)
   const viewer = useRef<Viewer | null>(null)
-  const worker = useRef<Worker | null>(null)
+  const pool = useRef<Pool | null>(null)
   const live = useRef(true)
   const [picked, setPicked] = useState<Finding | null>(null)
   const [busy, setBusy] = useState(false)
@@ -35,10 +37,10 @@ function Design({ plan, drawing, walls, work, update, flush, model, settings }: 
   useEffect(() => {
     live.current = true
     viewer.current = new Viewer(host.current!)
-    return () => { live.current = false; viewer.current?.dispose(); worker.current?.terminate() }
+    return () => { live.current = false; viewer.current?.dispose(); pool.current?.close() }
   }, [])
   useEffect(() => {
-    viewer.current!.setScene({ model, settings, walls, imgW: drawing.raster.w, imgH: drawing.raster.h, plan: drawing.canvas })
+    viewer.current!.setScene({ model, settings, walls, imgW: drawing.raster.w, imgH: drawing.raster.h, cutaway: true, badges: true })
   }, [model, settings, walls, drawing])
   useEffect(() => {
     const v = viewer.current!
@@ -48,25 +50,22 @@ function Design({ plan, drawing, walls, work, update, flush, model, settings }: 
       if (!busy && g.inside[Math.floor(y / g.cell) * g.w + Math.floor(x / g.cell)]) update({ fire: { x, y } })
     }
   }, [fire, model, busy, update])
-  useEffect(() => { viewer.current!.setMarker(picked?.at ?? null) }, [picked])
+  const [shown, setShown] = useState<SymbolType | null>(null)
+  useEffect(() => { viewer.current!.setMarker(shown ? onPlan(model, shown) : picked?.at ?? null) }, [picked, shown, model])
 
-  const startBurn = () => {
+  const startBurn = async () => {
     setBusy(true); setFailed(''); setPicked(null)
     const people = headcount(model, settings)
-    const w = new Worker(new URL('../core/worker.ts', import.meta.url), { type: 'module' })
-    worker.current = w
-    w.onmessage = async (e: MessageEvent<{ burn: Burn }>) => {
-      w.terminate()
-      const { result, runs } = e.data.burn
+    pool.current ??= new Pool(1)
+    try {
+      const { result, runs } = await pool.current.burn({ model, settings, people, fire, size })
+        .catch(() => { throw new Error('The burn could not be calculated. Try another spot, or check the walls on the plan.') })
       const label = patches.length ? `${open.length ? 'Partly fixed' : 'Fixed'} design` : 'As drawn'
-      try {
-        await flush()
-        const b = await api.addBurn(plan.id, { label, settings, size, fire, people, runs }, { result, model, settings, walls })
-        if (live.current) go(`/plans/${plan.id}/burns/${b.id}`)
-      } catch (err) { if (live.current) { setBusy(false); setFailed(`The burn could not be saved. ${(err as Error).message}`) } }
-    }
-    w.onerror = () => { w.terminate(); setBusy(false); setFailed('The burn could not be calculated. Try another spot, or check the walls on the plan.') }
-    w.postMessage({ input: { model, settings, people, fire, size } })
+      await flush()
+      const b = await api.addBurn(plan.id, { label, settings, size, fire, people, runs }, { result, model, settings, walls })
+        .catch((e) => { throw new Error(`The burn could not be saved. ${e.message}`) })
+      if (live.current) go(`/plans/${plan.id}/burns/${b.id}`)
+    } catch (e) { if (live.current) { setBusy(false); setFailed((e as Error).message) } }
   }
   const add = (p: Patch[]) => { setPicked(null); update({ patches: [...patches, ...p] as typeof patches }) }
 
@@ -74,7 +73,7 @@ function Design({ plan, drawing, walls, work, update, flush, model, settings }: 
   const list = (items: Finding[]) => (
     <ul className="findings">
       {items.map((f) => (
-        <li key={f.id} className={`${f.level} ${picked?.id === f.id ? 'on' : ''}`} onClick={() => setPicked(f)}>
+        <li key={f.id} className={`${f.level} ${picked?.id === f.id ? 'on' : ''}`} onClick={() => { setShown(null); setPicked(f) }}>
           <i aria-hidden />
           <div>
             <b>{f.level === 'critical' && <span className="level">Critical</span>} {f.title}</b>
@@ -91,6 +90,7 @@ function Design({ plan, drawing, walls, work, update, flush, model, settings }: 
     <main>
       <section className="stage">
         <div ref={host} className="view" />
+        <Key model={model} shown={shown} onShow={(t) => { setPicked(null); setShown(t === shown ? null : t) }} />
         <div className="dock">
           <span className="tip">Click the floor to choose where the fire starts.</span>
           <select aria-label="Fire type" value={size} disabled={busy} onChange={(e) => update({ size: e.target.value as FireSize })}>{Object.entries(FIRES).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select>
@@ -108,5 +108,20 @@ function Design({ plan, drawing, walls, work, update, flush, model, settings }: 
         <p className="hint">Checked against the Building Code of Pakistan, Fire Safety Provisions 2016, for new buildings. Covers the items above only. A licensed fire engineer must confirm the design.</p>
       </aside>
     </main>
+  )
+}
+
+const onPlan = (m: Model, t: SymbolType): { x: number; y: number }[] =>
+  t === 'exit' || t === 'newExit' ? m.exits.filter((e) => e.open && !!e.added === (t === 'newExit')) : m.equipment.filter((e) => e.type === t)
+
+/** What is on the plan now, with the symbol used for it on the model */
+function Key({ model, shown, onShow }: { model: Model; shown: SymbolType | null; onShow: (t: SymbolType) => void }) {
+  const rows = (Object.keys(SYMBOLS) as SymbolType[]).map((t) => ({ t, n: onPlan(model, t).length })).filter((r) => r.n)
+  if (!rows.length) return null
+  return (
+    <div className="key">
+      <b>On this design</b>
+      {rows.map(({ t, n }) => <button key={t} aria-pressed={shown === t} className={shown === t ? 'on' : ''} title="Point these out on the model" onClick={() => onShow(t)}><Symbol type={t} /><span>{SYMBOLS[t].name[n === 1 ? 0 : 1]}</span><em>{n}</em></button>)}
+    </div>
   )
 }

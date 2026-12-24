@@ -1,7 +1,7 @@
 // Checks a model against the Building Code of Pakistan, Fire Safety Provisions 2016 (new buildings),
 // and proposes a fix for each problem. Clause numbers refer to that document.
 import { cx, cy, doorAt, walk, wallSites } from './geometry'
-import type { Equipment, EquipmentType, Exit, Finding, Grid, Model, Patch, Settings, Use } from './types'
+import type { Equipment, EquipmentType, Exit, Finding, Grid, Model, Patch, Room, Settings, Use } from './types'
 
 export const USES: Record<Use, string> = { shop: 'Shop or mall', office: 'Office', school: 'School', apartment: 'Apartments', factory: 'Factory' }
 
@@ -66,6 +66,8 @@ function spots(m: Model): Spot[] {
 /** Smallest set of wall spots so every point is within `reach` metres' walk. */
 function cover(m: Model, reach: number, min: number): Spot[] {
   const all = spots(m), g = m.grid
+  // Of equally good spots, take the one on the way out, not one deep in a bedroom.
+  const out = travelMap(m), near = (s: Spot) => (out[s.i] >= 0 ? out[s.i] : Infinity)
   const open: number[] = []
   for (let i = 0; i < g.inside.length; i += 3) if (g.inside[i]) open.push(i)
   let left = open
@@ -76,7 +78,7 @@ function cover(m: Model, reach: number, min: number): Spot[] {
       if (chosen.includes(s)) continue
       let n = 0
       for (const i of left) if (s.d[i] <= reach) n++
-      if (n > gain) { gain = n; best = s }
+      if (n > gain || (best && n === gain && near(s) < near(best))) { gain = n; best = s }
     }
     if (!best) break
     chosen.push(best)
@@ -110,6 +112,14 @@ function gridPoints(g: Grid, rooms: Model['rooms'], step: number): { x: number; 
   return out
 }
 
+/** A room at the end of the route, such as a bedroom with its own bathroom, could be locked, so an exit should not be reached through it (10.12.5.1). */
+export function isPrivate(m: Model, r: Room) {
+  if (r.area >= m.area / 2) return false
+  const next = (id: number) => m.doors.filter((q) => q.a === id || q.b === id).map((q) => (q.a === id ? q.b : q.a))
+  const beside = next(r.id), deadEnds = beside.filter((id) => next(id).length === 1).length
+  return beside.length === 1 || (beside.length - deadEnds === 1 && deadEnds <= 2)
+}
+
 /** Best place for another exit: shortest worst-case walk, far from other exits, and off a shared space. */
 function suggestExit(m: Model, s: Settings, width: number): Exit | null {
   const g = m.grid
@@ -138,10 +148,7 @@ function suggestExit(m: Model, s: Settings, width: number): Exit | null {
       if (v > max && v < Infinity) max = v
     }
     const apart = have.length ? Math.max(...have.map((h) => Math.hypot(h.x - e.x, h.y - e.y))) : need
-    // A room with a single door is a private room that could be locked (10.12.5.1). Prefer corridors and lobbies.
-    const r = m.rooms[g.room[e.cells[0]]]
-    const isPrivate = r.area < m.area / 2 && m.doors.filter((q) => q.a === r.id || q.b === r.id).length === 1
-    const score = max + Math.max(0, need - apart) * 3 + (isPrivate ? 100 : 0)
+    const score = max + Math.max(0, need - apart) * 3 + (isPrivate(m, m.rooms[g.room[e.cells[0]]]) ? 100 : 0)
     if (score < bestScore) { bestScore = score; best = e }
   }
   return best && s.floor === 'upper' ? { ...best, kind: 'stair' } : best

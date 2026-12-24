@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Drawing } from './load'
+import { WINDOW } from './core/hollow'
 import type { Model } from './core/types'
 
-export type Tool = 'pick' | 'scale' | 'erase' | 'wall' | 'stair'
-export interface Edit { type: 'erase' | 'wall' | 'stair'; x0: number; y0: number; x1: number; y1: number }
+export type Tool = 'pick' | 'scale' | 'erase' | 'wall' | 'stair' | 'space' | 'name'
+export interface Edit { type: 'erase' | 'wall' | 'stair' | 'space'; x0: number; y0: number; x1: number; y1: number }
 export interface Line { x0: number; y0: number; x1: number; y1: number }
 
 const ROOM = ['#dbe7f5', '#e9e4f2', '#deeee6', '#f3ebdd', '#dfeaec', '#efe3e4', '#e4e8ee', '#e9eddc']
 
 export function PlanEditor(p: {
+  length: (metres: number) => string
   drawing: Drawing; walls: Uint8Array; model: Model | null; tool: Tool; scale: Line
-  onEdit: (e: Edit) => void; onScale: (l: Line) => void; onToggle: (id: string) => void
+  onEdit: (e: Edit) => void; onScale: (l: Line) => void; onToggle: (id: string) => void; onName: (at: { x: number; y: number }) => void
 }) {
   const ref = useRef<HTMLCanvasElement>(null)
   const [drag, setDrag] = useState<Line | null>(null)
@@ -34,16 +36,25 @@ export function PlanEditor(p: {
       }
       x.globalCompositeOperation = 'source-over'
     }
-    x.fillStyle = '#25272b'
     for (let y = 0; y < c.height; y++) for (let a = 0; a < c.width; a++) if (walls[y * c.width + a]) {
-      const s = a
-      while (a < c.width && walls[y * c.width + a]) a++
+      const s = a, kind = walls[y * c.width + a]
+      x.fillStyle = kind === WINDOW ? '#6aaede' : '#25272b'
+      while (a < c.width && walls[y * c.width + a] === kind) a++
       x.fillRect(s, y, a - s, 1)
+      a--
     }
     if (model) {
       const g = model.grid
       const X = (m: number) => m / g.mPerPx + g.px0, Y = (m: number) => m / g.mPerPx + g.py0
       x.textAlign = 'center'; x.textBaseline = 'middle'
+      x.font = `600 ${11 * u}px system-ui`
+      const tag = (t: string, a: number, b: number, color: string) => {
+        const w = x.measureText(t).width + 14 * u
+        x.fillStyle = '#fffffff2'; x.beginPath(); x.roundRect(a - w / 2, b - 8 * u, w, 16 * u, 4 * u); x.fill()
+        x.fillStyle = color; x.fillText(t, a, b + 0.5 * u)
+      }
+      for (const r of model.rooms) tag(r.name, X((r.at ?? r).x), Y((r.at ?? r).y), '#1d4ed8')
+      for (const o of model.outside ?? []) tag(o.name, X(o.x), Y(o.y), '#62666d')
       for (const q of model.doors) {
         x.fillStyle = '#64748b'
         x.beginPath(); x.arc(X(q.x), Y(q.y), 3.5 * u, 0, 7); x.fill()
@@ -52,7 +63,7 @@ export function PlanEditor(p: {
         x.fillStyle = e.open ? '#1a7a42' : e.kind === 'stair' ? '#4b5057' : '#6f737b'
         x.strokeStyle = x.fillStyle
         if (e.rect) { x.lineWidth = 2 * u; x.strokeRect(X(e.rect.x), Y(e.rect.y), e.rect.w / g.mPerPx, e.rect.h / g.mPerPx) }
-        const t = e.open ? `${e.kind === 'stair' ? 'Stair' : 'Exit'} ${e.width.toFixed(2)} m` : e.kind === 'stair' ? `Stair ${e.width.toFixed(2)} m` : 'Window'
+        const t = e.open ? `${e.kind === 'stair' ? 'Stair' : 'Exit'} ${p.length(e.width)}` : e.kind === 'stair' ? `Stair ${p.length(e.width)}` : 'Not an exit'
         x.font = `600 ${11 * u}px system-ui`
         const w = x.measureText(t).width + 12 * u
         x.beginPath(); x.roundRect(X(e.x) - w / 2, Y(e.y) - 9 * u, w, 18 * u, 9 * u); x.fill()
@@ -73,7 +84,7 @@ export function PlanEditor(p: {
         x.fillRect(drag.x0, drag.y0, drag.x1 - drag.x0, drag.y1 - drag.y0)
       }
     }
-  }, [d, walls, model, drag, p.tool, p.scale])
+  }, [d, walls, model, drag, p.tool, p.scale, p.length])
 
   const at = (e: React.PointerEvent) => {
     const b = ref.current!.getBoundingClientRect()
@@ -88,6 +99,8 @@ export function PlanEditor(p: {
       ref={ref} className={`plan tool-${p.tool}`}
       onPointerDown={(e) => {
         const q = at(e)
+        if (p.tool === 'name') { if (model) p.onName(q); return }
+        if (p.tool === 'space') { if (model) p.onEdit({ type: 'space', x0: q.x, y0: q.y, x1: q.x, y1: q.y }); return }
         if (p.tool === 'pick') {
           if (!model) return
           const g = model.grid

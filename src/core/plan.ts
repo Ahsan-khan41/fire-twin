@@ -1,10 +1,17 @@
 // Reads a raster floor plan: which pixels are wall, and where the drawing's thin lines are.
 
+import { hollowWalls } from './hollow'
+
 export interface Raster {
   w: number
   h: number
   /** 1 = any ink on the drawing (walls, door swings, window lines, stairs, text) */
   ink: Uint8Array
+  /**
+   * The same with faint lines included, which small or blurry images need for thin wall lines.
+   * 2 = coloured, in a drawing that is mostly black: stairs, windows and furniture rather than walls.
+   */
+  faint?: Uint8Array
 }
 
 export function rasterFromRGBA(data: Uint8ClampedArray | Uint8Array, w: number, h: number): Raster {
@@ -23,7 +30,13 @@ export function rasterFromRGBA(data: Uint8ClampedArray | Uint8Array, w: number, 
   const threshold = Math.min(170, Math.max(90, otsu(hist, w * h)))
   const ink = new Uint8Array(w * h)
   for (let i = 0; i < ink.length; i++) ink[i] = (invert ? 255 - lum[i] < 255 - threshold : lum[i] < threshold) ? 1 : 0
-  return { w, h, ink }
+  const faint = new Uint8Array(w * h)
+  for (let i = 0; i < faint.length; i++) faint[i] = ink[i] || (invert ? lum[i] > 40 : lum[i] < 215) ? 1 : 0
+  let all = 0, tinted = 0
+  const tint = (i: number) => { const p = data.subarray(i * 4, i * 4 + 3); return Math.max(p[0], p[1], p[2]) - Math.min(p[0], p[1], p[2]) > 45 }
+  for (let i = 0; i < faint.length; i++) if (faint[i]) { all++; if (tint(i)) tinted++ }
+  if (tinted < all * 0.4) for (let i = 0; i < faint.length; i++) if (faint[i] && tint(i)) faint[i] = 2
+  return { w, h, ink, faint }
 }
 
 function otsu(hist: Uint32Array, total: number): number {
@@ -101,6 +114,20 @@ function dropSmall(m: Uint8Array, w: number, h: number, minSpan: number): Uint8A
     if (Math.max(x1 - x0, y1 - y0) < minSpan) for (const i of blob) out[i] = 0
   }
   return out
+}
+
+/** Thickness setting that means "walls are drawn as two thin lines" */
+export const HOLLOW = 0
+
+/** Finds the walls: thick solid lines, or pairs of thin ones when `thick` is HOLLOW. */
+export const readWalls = (r: Raster, thick: number) => (thick === HOLLOW ? hollowWalls(r) : extractWalls(r, thick))
+
+/** Works out how the walls are drawn. */
+export function guessWalls(r: Raster): number {
+  const count = (m: Uint8Array) => m.reduce((a, b) => a + b, 0)
+  const t = guessWallThickness(r), ink = count(r.ink)
+  if (count(extractWalls(r, Math.max(3, t))) >= ink * 0.3) return t
+  return count(hollowWalls(r)) >= ink * 0.3 ? HOLLOW : t
 }
 
 /** Picks the thickness filter: the largest one that still keeps most of the heavy linework. */

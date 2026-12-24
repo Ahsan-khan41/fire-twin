@@ -14,6 +14,8 @@ export const FIRES: Record<FireSize, { label: string; alpha: number; peak: numbe
 
 const T0 = 293, CP = 1.0, G = 9.81, SOFFIT = 2.1, HEAD = 1.6
 const SOOT = 0.05, CO = 0.03, HEAT = 20000 // yields in kg/kg, heat of combustion in kJ/kg
+/** The most people one burn follows. Bigger crowds are cut to this, and the pages say so. */
+export const MAX_PEOPLE = 800
 export const DT = 0.25
 const REC = 2 // steps per saved frame
 export const FRAME = DT * REC
@@ -103,7 +105,7 @@ export function simulate(input: SimInput): Result {
   const H = S.height, rooms = model.rooms, R = rooms.length
   const rand = rng(seed)
   const exits = model.exits.filter((e) => e.open && e.cells.length)
-  const N = Math.min(800, input.people)
+  const N = Math.min(MAX_PEOPLE, input.people)
   const steps = Math.round(480 / DT)
 
   const fi = Math.floor(input.fire.y / cell) * w + Math.floor(input.fire.x / cell)

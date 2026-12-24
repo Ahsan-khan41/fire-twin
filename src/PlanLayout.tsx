@@ -7,7 +7,7 @@ import { applyPatch } from './core/rules'
 import type { Model, Patch, Settings } from './core/types'
 import { loadPlan, type Drawing } from './load'
 import { Header, Notice, shortId } from './parts'
-import { drawnModel, firstWork, metresPerPixel, wallsFrom } from './work'
+import { drawnModel, firstWork, metresPerPixel, named, wallsFrom } from './work'
 
 export interface Ctx {
   plan: PlanDetail
@@ -101,7 +101,10 @@ function PlanLayout({ plan, drawing, work: first }: { plan: PlanDetail; drawing:
   const { setup, settings, patches } = work
   const walls = useMemo(() => wallsFrom(drawing.raster, setup.thick, setup.edits), [drawing, setup.thick, setup.edits])
   const mPerPx = metresPerPixel(setup)
-  const drawn = useMemo(() => drawnModel(drawing.raster, walls, mPerPx, settings.floor, setup.edits, setup.toggles), [drawing, walls, mPerPx, settings.floor, setup.edits, setup.toggles])
+  // Where the names are divides open spaces; what they say does not.
+  const places = setup.names?.map((q) => `${q.x},${q.y},${q.open ?? ''}`).join(' ')
+  const read = useMemo(() => drawnModel(drawing.raster, walls, mPerPx, settings.floor, setup.edits, setup.toggles, setup.names), [drawing, walls, mPerPx, settings.floor, setup.edits, setup.toggles, places])
+  const drawn = useMemo(() => read && named(read, setup.names), [read, setup.names])
   const design = useMemo(() => drawn && (patches as Patch[]).reduce((d, p) => applyPatch(d.model, d.settings, p), { model: drawn, settings: settings as Settings }), [drawn, settings, patches])
 
   const update = useCallback((w: Partial<Work>) => setWork((old) => ({ ...old, ...w })), [])
@@ -116,6 +119,7 @@ function PlanLayout({ plan, drawing, work: first }: { plan: PlanDetail; drawing:
         <nav>
           <NavLink to={`${base}/setup`}>Plan</NavLink>
           {drawn ? <NavLink to={`${base}/design`}>3D and checks</NavLink> : <span title="Set the scale first">3D and checks</span>}
+          {drawn ? <NavLink to={`${base}/risk`}>Risk</NavLink> : <span title="Set the scale first">Risk</span>}
           <NavLink to={`${base}/burns`}>Burns</NavLink>
         </nav>
       </Header>
