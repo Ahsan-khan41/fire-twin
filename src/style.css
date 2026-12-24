@@ -9,6 +9,7 @@
 body { margin: 0; background: var(--bg); }
 h1, h2, p, ul { margin: 0; padding: 0; }
 h1 { font-size: 24px; line-height: 1.25; font-weight: 600; letter-spacing: -.022em; }
+h3 { margin: 0; font: inherit; }
 h2 { font-size: 14px; font-weight: 600; letter-spacing: -.006em; }
 b { font-weight: 550; }
 ul { list-style: none; }
@@ -68,14 +69,13 @@ aside label { display: flex; justify-content: space-between; align-items: center
 aside label input, aside label select { color: var(--ink); }
 .form { display: grid; gap: 8px; }
 .form input, .form select, .form .unit { width: 164px; }
-.unit { position: relative; display: flex; align-items: center; color: var(--soft); font-variant-numeric: tabular-nums; }
-.unit input[type=number] { width: 100%; padding-right: 36px; appearance: textfield; }
+.unit { display: flex; align-items: center; gap: 8px; color: var(--soft); font-variant-numeric: tabular-nums; }
+.unit:has([type=number]) { height: 34px; padding-right: 10px; border: 1px solid var(--edge); border-radius: 7px; background: var(--card); }
+.unit:has([type=number]):hover { border-color: #b9bcc3; }
+.unit:has(:focus-visible) { outline: 2px solid var(--ink); outline-offset: -1px; }
+.unit input[type=number] { flex: 1; width: 100%; min-width: 0; height: 100%; padding-right: 0; border: 0; background: none; outline: none; appearance: textfield; }
 .unit input[type=number]::-webkit-inner-spin-button { appearance: none; }
-.unit:not(:has([type=range])) { justify-content: flex-end; }
-.unit input[type=number] { margin-right: -28px; }
-.form .unit { padding-right: 28px; } .form .unit input { flex: none; width: 164px; }
-aside > label .unit { padding-right: 28px; } aside > label .unit input[type=number] { width: 104px; }
-aside > label .unit:has([type=range]) { padding: 0; gap: 8px; } aside > label [type=range] { width: 110px; }
+aside > label .unit:has([type=number]) { width: 104px; } aside > label [type=range] { width: 110px; }
 .grow { flex: 1; }
 .found { color: var(--soft); font-size: 13px; }
 
@@ -162,6 +162,12 @@ aside tbody tr.on a { font-weight: 600; }
 .status.none { color: var(--soft); } .status.none::before { background: #b9bcc3; }
 
 /* Checks */
+.group { display: flex; justify-content: space-between; margin: 0 -20px -12px; padding: 9px 20px; background: var(--bg); border-top: 1px solid var(--line); color: var(--soft); font-size: 13px; font-weight: 500; }
+details { margin: 0; } details > .findings { margin-top: 0; }
+summary.group { margin-bottom: 0; cursor: pointer; list-style: none; }
+summary.group::-webkit-details-marker { display: none; }
+summary.group::after { content: 'Show'; } details[open] > summary.group::after { content: 'Hide'; }
+summary.group:hover { color: var(--ink); }
 .findings { margin: 0 -20px; border-top: 1px solid var(--line); }
 .findings li { display: flex; gap: 11px; padding: 14px 20px; border-bottom: 1px solid var(--line); cursor: pointer; }
 .findings li:hover { background: #fafafb; }

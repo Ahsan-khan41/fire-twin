@@ -34,7 +34,7 @@ export class Viewer {
   private flames: THREE.Sprite[] = []
   private glow = new THREE.PointLight(0xff7a2a, 0, 40, 1.4)
   private spray?: THREE.Points
-  private wallMat = new THREE.MeshStandardMaterial({ color: 0xdfe4ea, roughness: 0.9 })
+  private wallMat = new THREE.MeshStandardMaterial({ color: 0xe6e6e8, roughness: 0.9 })
   private floor?: THREE.Mesh
   private raf = 0
   private time = 0
@@ -48,7 +48,7 @@ export class Viewer {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
     host.appendChild(this.renderer.domElement)
     this.scene.background = new THREE.Color(0xe9ebee)
-    this.scene.add(new THREE.HemisphereLight(0xe8f0ff, 0x8a94a3, 2.4))
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x9a9b9e, 2.4))
     const sun = new THREE.DirectionalLight(0xffffff, 1.7)
     sun.name = 'sun'
     sun.castShadow = true
@@ -136,7 +136,7 @@ export class Viewer {
     }
     let boxes = rectangles(solid, d.imgW, d.imgH).map(([x, y, w, h]) => [(x - g.px0) * g.mPerPx, (y - g.py0) * g.mPerPx, w * g.mPerPx, h * g.mPerPx])
     if (boxes.length > 9000) boxes = rectangles((x, y) => g.wall[y * g.w + x] === 1 && !cut.has(y * g.w + x), g.w, g.h).map((b) => b.map((v) => v * g.cell))
-    const cap = new THREE.MeshStandardMaterial({ color: 0x55606e, roughness: 0.9 })
+    const cap = new THREE.MeshStandardMaterial({ color: 0x55585e, roughness: 0.9 })
     const side = this.wallMat
     const walls = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), [side, side, cap, cap, side, side], boxes.length)
     const M = new THREE.Matrix4()

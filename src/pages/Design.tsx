@@ -70,6 +70,23 @@ function Design({ plan, drawing, walls, work, update, flush, model, settings }: 
   }
   const add = (p: Patch[]) => { setPicked(null); update({ patches: [...patches, ...p] as typeof patches }) }
 
+  const verify = findings.filter((f) => f.level === 'unknown'), passed = findings.filter((f) => f.level === 'ok')
+  const list = (items: Finding[]) => (
+    <ul className="findings">
+      {items.map((f) => (
+        <li key={f.id} className={`${f.level} ${picked?.id === f.id ? 'on' : ''}`} onClick={() => setPicked(f)}>
+          <i aria-hidden />
+          <div>
+            <b>{f.level === 'critical' && <span className="level">Critical</span>} {f.title}</b>
+            <p>{f.detail}</p>
+            <footer><span>{f.clause.startsWith('Table') ? f.clause : `Clause ${f.clause}`}</span>
+              {f.fix && <button disabled={busy} onClick={(e) => { e.stopPropagation(); add([f.fix!.patch]) }}>{f.fix.label}</button>}</footer>
+          </div>
+        </li>
+      ))}
+    </ul>
+  )
+
   return (
     <main>
       <section className="stage">
@@ -85,19 +102,9 @@ function Design({ plan, drawing, walls, work, update, flush, model, settings }: 
         <div className="row"><h2>{open.length ? `${open.length} to fix` : 'Nothing left to fix'}</h2>
           {patches.length > 0 && <button className="link" disabled={busy} onClick={() => { setPicked(null); update({ patches: [] }) }}>Undo all fixes</button>}</div>
         {open.some((f) => f.fix) && <button className="primary" disabled={busy} onClick={() => add(fixAll(model, settings).patches)}>Apply all suggested fixes</button>}
-        <ul className="findings">
-          {findings.map((f) => (
-            <li key={f.id} className={`${f.level} ${picked?.id === f.id ? 'on' : ''}`} onClick={() => setPicked(f)}>
-              <i aria-hidden />
-              <div>
-                <b><span className="level">{{ critical: 'Critical', fix: 'Fix', unknown: 'Check', ok: 'OK' }[f.level]}</span> {f.title}</b>
-                <p>{f.detail}</p>
-                <footer><span>{f.clause.startsWith('Table') ? f.clause : `Clause ${f.clause}`}</span>
-                  {f.fix && <button disabled={busy} onClick={(e) => { e.stopPropagation(); add([f.fix!.patch]) }}>{f.fix.label}</button>}</footer>
-              </div>
-            </li>
-          ))}
-        </ul>
+        {open.length > 0 && list(open)}
+        {verify.length > 0 && <><h3 className="group">Check yourself <span>{verify.length}</span></h3>{list(verify)}</>}
+        {passed.length > 0 && <details><summary className="group">{passed.length} passed</summary>{list(passed)}</details>}
         <p className="hint">Checked against the Building Code of Pakistan, Fire Safety Provisions 2016, for new buildings. Covers the items above only. A licensed fire engineer must confirm the design.</p>
       </aside>
     </main>
