@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { unpack } from '../src/core/pack'
 import { analysisKey, type Design } from '../src/core/risk'
 import { claudeFrom, type Claude } from './claude'
+import { gate, type Online } from './gate'
 import { engineer, explain, type EngineerEvent } from './engineer'
 import { burnPool } from './pool'
 import { readPlan } from './read'
@@ -16,11 +17,10 @@ interface PlanDoc { _id: string; name: string; fileId: ObjectId; fileType: strin
 interface BurnDoc extends Omit<BurnSummary, 'id' | 'createdAt'> { _id: string; recordingId: ObjectId; createdAt: Date }
 
 const TYPES = ['application/pdf', 'image/png', 'image/jpeg', 'image/svg+xml', 'image/webp', 'image/gif', 'image/bmp', 'image/avif']
-const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/
 
 class HttpError extends Error { constructor(public status: number, message: string) { super(message) } }
 
-export function createApi(db: Db, claude: () => Claude = claudeFrom) {
+export function createApi(db: Db, claude: () => Claude = claudeFrom, local = true, online: Online | null = null) {
   const plans = db.collection<PlanDoc>('plans'), burns = db.collection<BurnDoc>('burns')
   const risks = db.collection<z.infer<typeof risk> & { _id: string }>('risks')
   const app = db.collection<{ _id: 'app'; ai: boolean }>('settings'), runs = db.collection<EngineerRun & { _id: string }>('engineerRuns')
@@ -48,12 +48,8 @@ export function createApi(db: Db, claude: () => Claude = claudeFrom) {
   const burnOut = ({ _id, recordingId, createdAt, ...b }: BurnDoc): BurnSummary => ({ id: _id, ...b, createdAt: createdAt.toISOString() })
 
   const api = express.Router()
-  api.use((req, _res, next) => {
-    // Refuses requests that reach this computer through someone else's domain name.
-    if (!LOCAL.test(req.headers.host ?? '')) throw new HttpError(403, 'Only available on this computer.')
-    next()
-  })
-  api.use(async (_req, res, next) => { res.set('Cache-Control', 'no-store'); await ready(); next() })
+  api.use(gate(online))
+  api.use(async (_req, _res, next) => { await ready(); next() })
 
   api.get('/plans', async (_req, res) => {
     const list = await plans.find({}, { projection: { name: 1, burns: 1, createdAt: 1, updatedAt: 1, 'work.toFix': 1, 'work.lost': 1, 'work.settings.use': 1 } }).sort({ updatedAt: -1 }).limit(500).toArray()
@@ -114,7 +110,7 @@ export function createApi(db: Db, claude: () => Claude = claudeFrom) {
 
   // --- AI engineer: off until someone turns it on, and checked here so nothing is sent to Claude before that
   const aiOn = async () => (await app.findOne({ _id: 'app' }))?.ai === true
-  api.get('/ai', async (_req, res) => { res.json({ on: await aiOn() }) })
+  api.get('/ai', async (_req, res) => { res.json({ on: await aiOn(), local }) })
   api.put('/ai', express.json(), async (req, res) => {
     const { on } = z.strictObject({ on: z.boolean() }).parse(req.body)
     await app.updateOne({ _id: 'app' }, { $set: { ai: on } }, { upsert: true })
@@ -211,7 +207,7 @@ export function createApi(db: Db, claude: () => Claude = claudeFrom) {
     if (res.headersSent) return next(e)
     const [status, message] = e instanceof HttpError ? [e.status, e.message]
       : e instanceof z.ZodError ? [400, `Invalid data: ${e.issues[0]?.path.join('.')} ${e.issues[0]?.message}`]
-      : e instanceof MongoError && /ServerSelection|Network|NotConnected|Topology/.test(e.name) ? [503, 'MongoDB is not running. Start it, then try again.']
+      : e instanceof MongoError && /ServerSelection|Network|NotConnected|Topology/.test(e.name) ? [503, local ? 'MongoDB is not running. Start it, then try again.' : 'The online database cannot be reached. Check the internet connection and the MONGODB_URI setting, then try again.']
       : typeof (e as { status?: unknown })?.status === 'number' ? [(e as { status: number }).status, 'The request could not be read. The file may be too large.']
       : [500, 'Something went wrong on the server.']
     if (status === 500) console.error(e)

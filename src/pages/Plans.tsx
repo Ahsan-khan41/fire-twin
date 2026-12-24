@@ -48,7 +48,7 @@ export function PlansPage() {
 
 /** People come first, then the code. Nothing is called fine before it has been burned. */
 function Status({ plan: { lost, toFix } }: { plan: PlanSummary }) {
-  const [c, t] = lost ? ['bad', `${Math.max(1, Math.round(lost))} may not get out`] : lost === null ? ['none', 'Not burned yet'] : toFix ? ['warn', `${toFix} to fix`] : ['good', 'Nothing to fix']
+  const [c, t] = lost ? ['bad', `${Math.max(1, Math.round(lost)).toLocaleString('en')} not out in time`] : lost === null ? ['none', 'Not burned yet'] : toFix ? ['warn', `${toFix} to fix`] : ['good', 'Nothing to fix']
   return <span className={`status ${c}`}>{t}</span>
 }
 

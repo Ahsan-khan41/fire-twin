@@ -2,11 +2,11 @@
 
 Upload a floor plan, see it in 3D, find the fire safety problems, burn it, fix it, and burn it again.
 
-For construction engineers and building authorities checking a **planned** building. It is one web app that runs on a computer. Plans and burns are saved in MongoDB on that same computer. Nothing is sent anywhere else unless you turn on the AI engineer.
+For construction engineers and building authorities checking a **planned** building. It is one web app that runs on a computer. Plans and burns are saved in MongoDB, on that same computer unless `.env` points to an online database. Nothing is sent anywhere else unless you turn on the AI engineer.
 
 ## Run it
 
-MongoDB must be running locally. With Homebrew: `brew services start mongodb-community`.
+Unless `.env` points to an online database, MongoDB must be running locally. With Homebrew: `brew services start mongodb-community`.
 
 ```bash
 pnpm install
@@ -18,7 +18,26 @@ pnpm dev
 
 Then open http://localhost:5199. Run the tests with `pnpm test`; they use a temporary database and delete it afterwards.
 
-Settings, all optional: `MONGODB_URI` (default `mongodb://127.0.0.1:27017`), `MONGODB_DB` (default `firetwin`), `PORT` (default 5199). For a production build, run `pnpm build` then `pnpm start`.
+Settings, all optional: `MONGODB_URI` (default `mongodb://127.0.0.1:27017`, or an Atlas address) and `MONGODB_DB` (default `firetwin`), from `.env` or the shell, and `PORT` (default 5199), from the shell. Restart after a change. For a production build, run `pnpm build` then `pnpm start`.
+
+## Put it online
+
+The app needs two free accounts: [MongoDB Atlas](https://www.mongodb.com/atlas) for the plans and [Render](https://render.com) for the server. `render.yaml` holds the settings.
+
+1. **Atlas:** create a free cluster and a database user. Under Network Access allow `0.0.0.0/0`, because a free Render server has no address of its own. That makes the database password the only lock, so use a long, random one. Copy the `mongodb+srv://` address and put the password in it.
+2. **GitHub:** push this code. Render builds what is on GitHub.
+3. **Render:** choose New, then Blueprint, and pick the repository. It asks for:
+   - `MONGODB_URI`: the Atlas address
+   - `APP_PASSWORD`: the password people will sign in with, at least 12 characters
+   - `ANTHROPIC_API_KEY`: only for AI. It can be left out
+4. Open the `onrender.com` address Render shows, and sign in.
+
+- Everyone with the password can open, change and delete every plan, and turn on AI, which is billed to your key.
+- To sign everyone out, change `APP_PASSWORD`. A sign-in lasts 30 days.
+- For your own domain, add it in Render and set `PUBLIC_HOST` to it.
+- The free server sleeps when nobody uses it, so the first visit is slow. The AI engineer burns on the server, so it is slow there too. Other burns run in the visitor's browser.
+- The server refuses to start online without a password.
+- Render installs exactly what `pnpm-lock.yaml` lists. After changing `package.json`, run `pnpm install --lockfile-only --ignore-workspace` in this folder and commit the file, or the build fails.
 
 ## How it is used
 
@@ -61,7 +80,7 @@ New exits are planned together: the fewest that bring everyone within the walkin
 | `planFiles` (GridFS) | The uploaded drawing |
 | `recordings` (GridFS) | The full burn, with the design as it was, so old burns replay the same after the plan changes |
 
-There are no user accounts. The server only answers requests from this computer; add sign-in before sharing it on a network.
+There are no user accounts. On your computer the server only answers requests from that computer. Online, everyone signs in with one shared password and sees the same plans.
 
 ## How it works
 
@@ -125,7 +144,7 @@ Anything a plan cannot show, such as step height or wall fire rating, is marked 
 
 ## Not included yet
 
-- More than 800 people in one burn; larger crowds are cut to 800, so queues come out shorter than they would be
+- More than 20,000 people in one burn. Everyone on a floor is followed; the limit only guards against a mistyped number
 
 - More than one floor at a time
 - DWG or DXF files (export a PDF first)

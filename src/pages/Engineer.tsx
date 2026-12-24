@@ -3,16 +3,19 @@ import { useEffect, useRef, useState } from 'react'
 import type { Attempt, EngineerEvent } from '../../server/engineer'
 import type { EngineerRun } from '../../server/schema'
 import { api } from '../api'
-import type { Design, RiskMap } from '../core/risk'
+import { analysisKey, mapRisk, OLD_MEASURE, type Design, type RiskMap } from '../core/risk'
+import { applyPatch } from '../core/rules'
 import type { FireSize } from '../core/sim'
 import { usePlan } from '../PlanLayout'
+import { Compare } from '../parts'
+import { Pool } from '../pool'
 import { amount } from './Stage'
 
 const worst = (m: RiskMap) => m.rooms.find((r) => r.room === m.worst)!
 
 export function Engineer({ drawn, runKey, size, before, shown, inUse, onShow, onUse }: {
   drawn: Design; runKey: string; size: FireSize; before: RiskMap
-  shown: Attempt | null; inUse: (a: Attempt) => boolean; onShow: (a: Attempt) => void; onUse: (a: Attempt) => void
+  shown: Attempt | null; inUse: (a: Attempt) => boolean; onShow: (a: Attempt, clicked?: boolean) => void; onUse: (a: Attempt) => void
 }) {
   const { plan, drawing } = usePlan()
   const [on, setOn] = useState<boolean | null>(null)
@@ -28,6 +31,22 @@ export function Engineer({ drawn, runKey, size, before, shown, inUse, onShow, on
   }, [plan.id])
   const toggle = (v: boolean) => { setError(''); api.setAi(v).then((r) => setOn(r.on), (e) => setError(e.message)) }
 
+  // Designs found before the way of counting changed are burned again here, which needs no AI.
+  useEffect(() => {
+    if (!run || run.key === runKey || run.key !== analysisKey(drawn, [], size, OLD_MEASURE)) return
+    const pool = new Pool()
+    let live = true
+    setDoing('Burning the AI’s designs again')
+    void (async () => {
+      const attempts: Attempt[] = []
+      for (const a of run.attempts) attempts.push({ ...a, map: await mapRisk(a.patches.reduce((d, p) => applyPatch(d.model, d.settings, p), drawn), size, pool.run) })
+      if (live) setRun({ ...run, key: runKey, attempts })
+    })().catch(() => {}).finally(() => { pool.close(); if (live) setDoing('') })
+    return () => { live = false; pool.close(); setDoing('') }
+  }, [run, runKey, drawn, size])
+
+  // The AI knows rooms by number too. People know them by name.
+  const plain = (t: string) => t.replace(/\*\*|__|^#+ /gm, '').replace(/\bRoom (\d+)\b/g, (all, n) => drawn.model.rooms[Number(n) - 1]?.name ?? all)
   const start = async () => {
     const c = new AbortController()
     stop.current = c
@@ -58,16 +77,17 @@ export function Engineer({ drawn, runKey, size, before, shown, inUse, onShow, on
         {!mine && <p className="hint">The AI suggests a design, the burn tests it, and the AI tries again, up to 6 times. This sends the plan's image, measurements and burn results to Anthropic, the AI provider.</p>}
         {mine && <ol className="attempts">{mine.attempts.map((a) => (
           <li key={a.n} className={shown?.n === a.n ? 'on' : ''}>
-            <button className="link" onClick={() => onShow(a)}>{a.n}. {a.idea}</button>
-            <p>{a.why}</p>
-            <p><b className={worst(a.map).lost ? 'bad' : 'good'}>{amount(worst(before).lost)} → {amount(worst(a.map).lost)}</b> not getting out, worst room{a.critical.length + a.warnings.length > 0 && <span className="bad"> · {a.critical.length + a.warnings.length} code {a.critical.length + a.warnings.length === 1 ? 'problem' : 'problems'} left</span>}{a.n === mine.best && <span className="good"> · Best so far</span>}</p>
+            <button className="link" onClick={() => onShow(a, true)}>{a.n}. {plain(a.idea)}</button>
+            <p>{plain(a.why)}</p>
+            <p><b className={worst(a.map).lost ? 'bad' : 'good'}>{amount(worst(before).lost)} → {amount(worst(a.map).lost)}</b> not out after 8 minutes, worst room{a.critical.length + a.warnings.length > 0 && <span className="bad"> · {a.critical.length + a.warnings.length} code {a.critical.length + a.warnings.length === 1 ? 'problem' : 'problems'} left</span>}{a.n === mine.best && <span className="good"> · Best so far</span>}</p>
+            {shown?.n === a.n && <div className="result"><Compare before={worst(before)} after={a.map.rooms.find((r) => r.room === before.worst)!} /><p>People, when the fire starts in {drawn.model.rooms[before.worst].name}. It is playing on the model now.</p></div>}
           </li>
         ))}</ol>}
         {notes.map((n, i) => <p key={i} className="hint">Could not be built. {n}</p>)}
         {doing && <div className="progress" role="status"><progress /><span>{doing}…</span></div>}
-        {!doing && mine?.summary && <blockquote>{mine.summary}<footer>Written by AI. The figures in the list above come from the burns.{mine.cost > 0 && ` This run cost about $${mine.cost.toFixed(2)}.`}</footer></blockquote>}
+        {!doing && mine?.summary && <blockquote>{plain(mine.summary)}<footer>Written by AI. The figures in the list above come from the burns.{mine.cost > 0 && ` This run cost about $${mine.cost.toFixed(2)}.`}</footer></blockquote>}
         {best && (inUse(best) ? <p className="good">Design {best.n} is in use.</p> : <button className="primary" onClick={() => onUse(best)}>Use design {best.n}</button>)}
-        {doing ? <button onClick={() => stop.current?.abort()}>Stop</button>
+        {doing ? stop.current && <button onClick={() => stop.current?.abort()}>Stop</button>
           : <button className={mine ? '' : 'primary'} onClick={start}>{mine ? 'Run the AI engineer again' : 'Let AI redesign it'}</button>}
       </>}
       {error && <p className="error" role="alert">{error}</p>}

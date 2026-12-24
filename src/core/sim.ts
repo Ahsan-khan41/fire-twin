@@ -1,7 +1,7 @@
 // Burn simulation. Smoke uses a two-zone model: each room has a hot smoke layer above clear air,
 // fed by the fire plume and by flow through doorways. People are individual walkers.
 // Simplified for comparing designs. It is not a validated prediction of a real fire.
-import { cx, cy, walk } from './geometry'
+import { cx, cy, links, walk } from './geometry'
 import type { Exit, Grid, Model, Settings } from './types'
 
 export type FireSize = 'medium' | 'fast' | 'ultra'
@@ -17,8 +17,8 @@ export const FIRE_FOR: Record<Settings['use'], FireSize> = { apartment: 'medium'
 
 const T0 = 293, CP = 1.0, G = 9.81, SOFFIT = 2.1, HEAD = 1.6
 const SOOT = 0.05, CO = 0.03, HEAT = 20000 // yields in kg/kg, heat of combustion in kJ/kg
-/** The most people one burn follows. Bigger crowds are cut to this, and the pages say so. */
-export const MAX_PEOPLE = 800
+/** Far above any one floor. It only stops a mistyped number from freezing the computer, and the pages say so if it is reached. */
+export const MAX_PEOPLE = 20000
 export const DT = 0.25
 const REC = 2 // steps per saved frame
 export const FRAME = DT * REC
@@ -149,10 +149,17 @@ export function simulate(input: SimInput): Result {
   const exitOf = new Int16Array(inside.length).fill(-1)
   exits.forEach((e, k) => e.cells.forEach((c) => { exitOf[c] = k }))
   let field: Float32Array = new Float32Array(0)
+  let route: (() => Float32Array) | null = null
+  const open = links(g), cost = new Float64Array(inside.length)
   let Q = 0, held = Infinity, done = 0, saved = 0, endAt = -1
 
-  const buckets = new Map<number, number[]>()
-  const key = (a: number, b: number) => Math.floor(b) * 4096 + Math.floor(a)
+  // People sorted into 1 m squares, to find who is near without comparing everyone with everyone
+  const cols = Math.ceil(w * cell) + 3, squares = cols * (Math.ceil(g.h * cell) + 3)
+  const key = (a: number, b: number) => (Math.floor(b) + 1) * cols + Math.floor(a) + 1
+  // Worked out once per cell: the exit whose queue a waiting person joins, and the next cell on the way out
+  const queueOf = new Int16Array(inside.length).fill(-1), onward = new Int32Array(inside.length)
+  for (let i = 0; i < inside.length; i++) if (inside[i]) queueOf[i] = exits.findIndex((e) => Math.hypot(e.x - cx(g, i), e.y - cy(g, i)) < 4)
+  const begin = new Int32Array(squares + 1), fill = new Int32Array(squares), who = new Int32Array(N), at = new Int32Array(N)
 
   for (let n = 0; n <= steps; n++) {
     const t = n * DT
@@ -161,7 +168,7 @@ export function simulate(input: SimInput): Result {
       px.set(x, saved * N); py.set(y, saved * N); state.set(st, saved * N)
       saved++
     }
-    if (endAt >= 0 && t >= endAt) break
+    if (n === steps || (endAt >= 0 && t >= endAt)) break // nothing happens after the last picture, so it shows the final numbers
 
     // --- Fire
     Q = Math.min(cap, alpha * t * t, held)
@@ -218,20 +225,25 @@ export function simulate(input: SimInput): Result {
     if (n % 16 === 0 && exits.length) {
       const src: number[] = [], head: number[] = []
       exits.forEach((e, k) => e.cells.forEach((c) => { src.push(c); head.push((queue[k] / flowRate(e)) * 1.2) }))
-      const danger = 1 + Math.sqrt(Q) / 40
-      field = walk(g, src, head, (i) => {
-        const near = Math.hypot(cx(g, i) - input.fire.x, cy(g, i) - input.fire.y) < danger
-        return (near ? 60 : 1) * (bad(room[i]) ? 4 : 1)
-      })
+      const danger = 1 + Math.sqrt(Q) / 40, smoky = rooms.map((_, i) => (bad(i) ? 4 : 1))
+      // Worked out only once somebody walks. Until then nobody needs a route.
+      route = () => {
+        for (let i = 0; i < cost.length; i++) if (inside[i]) cost[i] = smoky[room[i]] ?? 1
+        const x0 = Math.max(0, Math.floor((input.fire.x - danger) / cell)), x1 = Math.min(w - 1, Math.ceil((input.fire.x + danger) / cell))
+        for (let b = Math.max(0, Math.floor((input.fire.y - danger) / cell)); b <= Math.min(g.h - 1, Math.ceil((input.fire.y + danger) / cell)); b++) for (let a = x0; a <= x1; a++) {
+          const i = b * w + a
+          if (Math.hypot(cx(g, i) - input.fire.x, cy(g, i) - input.fire.y) < danger) cost[i] *= 60
+        }
+        return walk(g, src, head, cost, open)
+      }
     }
     queue.fill(0)
 
     // --- People
-    buckets.clear()
-    for (let p = 0; p < N; p++) if (st[p] < 2) {
-      const k = key(x[p], y[p]), b = buckets.get(k)
-      if (b) b.push(p); else buckets.set(k, [p])
-    }
+    begin.fill(0)
+    for (let p = 0; p < N; p++) if (st[p] < 2) begin[(at[p] = key(x[p], y[p])) + 1]++
+    for (let k = 0; k < squares; k++) { begin[k + 1] += begin[k]; fill[k] = begin[k] }
+    for (let p = 0; p < N; p++) if (st[p] < 2) who[fill[at[p]]++] = p
     exits.forEach((e, k) => { tokens[k] = Math.min(1.5, tokens[k] + flowRate(e) * DT) })
     for (let p = 0; p < N; p++) {
       if (st[p] >= 2) continue
@@ -258,15 +270,19 @@ export function simulate(input: SimInput): Result {
         if (tokens[ex] >= 1) { tokens[ex]--; st[p] = 2; sum.out++; done++; if (done === N) sum.clear = t }
         continue
       }
+      if (route) { field = route(); route = null; onward.fill(0) }
       const aim = steer(x[p], y[p])
       if (!aim) continue
       const bx = aim.x, by = aim.y
       // Crowding slows people and pushes them apart
       let ahead = 0, sx = 0, sy = 0
-      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const q of buckets.get(key(x[p] + a, y[p] + b)) ?? []) {
+      const mx = x[p], my = y[p], mine = at[p]
+      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let c = mine + b * cols + a, k = begin[c], z1 = begin[c + 1]; k < z1; k++) {
+        const q = who[k]
         if (q === p) continue
-        const ox = x[q] - x[p], oy = y[q] - y[p], d = Math.hypot(ox, oy)
-        if (d > 1) continue
+        const ox = x[q] - mx, oy = y[q] - my, dd = ox * ox + oy * oy
+        if (dd > 1) continue
+        const d = Math.sqrt(dd)
         if (ox * bx + oy * by > 0) ahead++
         if (d < 0.45) { const f = (0.45 - d) / (d + 0.05); sx -= ox * f; sy -= oy * f }
       }
@@ -284,28 +300,30 @@ export function simulate(input: SimInput): Result {
         left -= Math.max(d, 1e-3)
         if (exitOf[Math.floor(y[p] / cell) * w + Math.floor(x[p] / cell)] >= 0) break
       }
-      if (free(x[p] + sx * 0.3, y[p] + sy * 0.3)) { x[p] += sx * 0.3; y[p] += sy * 0.3 }
+      // Rounded first, as it will be stored. Otherwise a spot just short of a wall can round into it.
+      const nx = Math.fround(x[p] + sx * 0.3), ny = Math.fround(y[p] + sy * 0.3)
+      if (free(nx, ny)) { x[p] = nx; y[p] = ny }
     }
     if (done === N && endAt < 0) endAt = t + 8
   }
   /** Direction and distance to the centre of the neighbouring cell with the cheapest way out */
   function steer(ax: number, ay: number) {
     const hx = Math.floor(ax / cell), hy = Math.floor(ay / cell)
-    let to = -1, best = field[hy * w + hx]
-    if (best === Infinity) return null
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    let to = onward[hy * w + hx] - 1, best = field[hy * w + hx]
+    if (best === Infinity || to === -2) return null
+    if (to < 0) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       const j = (hy + dy) * w + hx + dx
       if (!inside[j] || (dx && dy && (!inside[hy * w + hx + dx] || !inside[(hy + dy) * w + hx]))) continue
       if (field[j] < best) { best = field[j]; to = j }
     }
+    onward[hy * w + hx] = to < 0 ? -1 : to + 1 // 0 means not worked out yet
     if (to < 0) return null
     const ox = cx(g, to) - ax, oy = cy(g, to) - ay, d = Math.hypot(ox, oy) || 1e-6
     return { x: ox / d, y: oy / d, d }
   }
   function queueNear(ahead: number, here: number) {
     // People stuck in a crowd just short of an exit count towards its queue
-    if (ahead < 3) return
-    for (let k = 0; k < exits.length; k++) if (Math.hypot(exits[k].x - cx(g, here), exits[k].y - cy(g, here)) < 4) { queue[k]++; return }
+    if (ahead >= 3 && queueOf[here] >= 0) queue[queueOf[here]]++
   }
 
   sum.inside = N - sum.out - sum.overcome
@@ -340,8 +358,8 @@ export function burn(input: Omit<SimInput, 'seed' | 'record'>, repeats = 4): Bur
   return { result: simulate({ ...input, seed: worstRun(runs) + 1, record: true }), runs }
 }
 
-/** The run in which most people did not get out, and among equals the slowest to empty. It is the one counted and the one shown. */
+/** The run in which most people did not get out, then the one with most collapsed, then the slowest to empty. It is the one counted and the one shown. */
 export function worstRun(runs: Summary[]) {
-  const bad = (r: Summary) => (r.people - r.out) * 1e6 + (r.clear ?? 1e5)
+  const bad = (r: Summary) => (r.people - r.out) * 1e9 + r.overcome * 1e4 + (r.clear ?? 1e3)
   return runs.reduce((w, r, k) => (bad(r) > bad(runs[w]) ? k : w), 0)
 }

@@ -1,0 +1,23 @@
+# Render reads this file to set the app up. Secrets are typed in on Render, never here: this repository is public.
+services:
+  - type: web
+    name: firetwin
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: pnpm install --frozen-lockfile --prod=false && pnpm build
+    startCommand: pnpm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: 20.20.0
+      - key: MONGODB_DB
+        value: firetwin
+      - key: BURN_WORKERS # the free server is too small for more
+        value: 1
+      - key: MONGODB_URI
+        sync: false
+      - key: APP_PASSWORD # at least 12 characters
+        sync: false
+      - key: ANTHROPIC_API_KEY # optional, only for AI
+        sync: false

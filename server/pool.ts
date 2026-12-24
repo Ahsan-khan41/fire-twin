@@ -6,7 +6,7 @@ import type { Summary } from '../src/core/sim'
 
 interface Task { job: Parameters<Run>[0]; done: (s: Summary) => void; fail: (e: Error) => void }
 
-export function burnPool(size = Math.min(6, Math.max(1, availableParallelism() - 2))) {
+export function burnPool(size = Number(process.env.BURN_WORKERS) || Math.min(6, Math.max(1, availableParallelism() - 2))) {
   const idle: Worker[] = [], all = new Set<Worker>(), queue: Task[] = [], active = new Set<Task>()
   let closed = false
   const next = () => {

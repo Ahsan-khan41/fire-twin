@@ -16,7 +16,7 @@ const STEPS = ['#cfe6d6', '#f3e3a1', '#f2b56b', '#e27a45', '#c9372c']
 /** `top` is the worst result being shown, so both versions of a design share one scale */
 const color = (lost: number, top: number) => (lost < 0.05 ? STEPS[0] : STEPS[Math.min(4, 1 + Math.floor((lost / Math.max(1, top)) * 3.999))])
 /** Whole people from 10 up, one decimal below */
-export const amount = (v: number) => (v >= 10 ? String(Math.round(v)) : String(Math.round(v * 10) / 10))
+export const amount = (v: number) => (v >= 10 ? Math.round(v).toLocaleString('en') : String(Math.round(v * 10) / 10))
 
 const Icon = ({ d }: { d: string }) => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>
 
@@ -79,7 +79,7 @@ export function MapView({ design, rooms, top, focus }: { design: Design; rooms: 
     <>
       <div ref={host} className="view" />
       <Moves low viewers={() => (viewer.current ? [viewer.current] : [])} />
-      <div className="legend"><span>People not getting out, by where the fire starts</span><div>0 {STEPS.map((c) => <i key={c} style={{ background: c }} />)} {amount(Math.max(1, top))}</div></div>
+      <div className="legend"><span>People not out after 8 minutes, by where the fire starts</span><div>0 {STEPS.map((c) => <i key={c} style={{ background: c }} />)} {amount(Math.max(1, top))}</div></div>
     </>
   )
 }
@@ -151,9 +151,9 @@ function Playback({ takes, results }: { takes: Take[]; results: Result[] }) {
               <div className="panel"><div className="hud">
                 <b>{q.title}</b>
                 <ul className="tally">
-                  <li className="out"><b>{c[2]}</b> got out</li>
-                  <li className="in"><b>{c[0] + c[1]}</b> still inside</li>
-                  <li className="down"><b>{c[3]}</b> collapsed</li>
+                  <li className="out"><b>{c[2].toLocaleString('en')}</b> got out</li>
+                  <li className="in"><b>{(c[0] + c[1]).toLocaleString('en')}</b> still inside</li>
+                  <li className="down"><b>{c[3].toLocaleString('en')}</b> collapsed</li>
                 </ul>
               </div>
               <Gear design={q.design} result={results[i]} t={clip.t} onFind={(kind) => { const v = viewers.current[i], at = v?.source(kind); if (at) v.look([at]) }} /></div>

@@ -11,5 +11,5 @@ export function claudeFrom(file = '.env'): Claude {
   try { env = parseEnv(readFileSync(file, 'utf8')) } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e }
   const key = env.ANTHROPIC_API_KEY?.trim()
   // Without a key in .env, the SDK looks for one in the shell or an `ant auth login` sign-in.
-  return { client: key ? new Anthropic({ apiKey: key }) : new Anthropic(), model: env.ANTHROPIC_MODEL?.trim() || DEFAULT_MODEL }
+  return { client: key ? new Anthropic({ apiKey: key }) : new Anthropic(), model: env.ANTHROPIC_MODEL?.trim() || process.env.ANTHROPIC_MODEL?.trim() || DEFAULT_MODEL }
 }

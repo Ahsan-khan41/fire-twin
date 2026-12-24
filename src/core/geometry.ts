@@ -63,58 +63,54 @@ function components(ok: (i: number) => boolean, w: number, h: number, diagonal =
   return out
 }
 
+const AROUND = [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]] as const
+
+/** For each cell, which of its 8 neighbours can be stepped to, one bit each. Slow to work out, so repeated walks on one grid share it. */
+export function links({ w, h, inside }: Grid): Uint8Array {
+  const out = new Uint8Array(w * h)
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (inside[y * w + x]) for (let k = 0; k < 8; k++) {
+    const [dx, dy] = AROUND[k], nx = x + dx, ny = y + dy
+    if (nx < 0 || ny < 0 || nx >= w || ny >= h || !inside[ny * w + nx]) continue
+    if (dx && dy && (!inside[y * w + nx] || !inside[ny * w + x])) continue // no squeezing past corners
+    out[y * w + x] |= 1 << k
+  }
+  return out
+}
+
 /**
  * Walking distance in metres to the nearest source, going around walls.
- * `start` adds a head start per source (queue time), `cost` scales each step (smoke).
+ * `start` adds a head start per source (queue time), `cost` scales the step into each cell (smoke) and is never below 1.
  */
-export function walk(g: Grid, sources: number[], start?: ArrayLike<number>, cost?: (i: number) => number): Float32Array {
+export function walk(g: Grid, sources: number[], start?: ArrayLike<number>, cost?: ArrayLike<number>, to = links(g)): Float32Array {
   const { w, h, cell, inside } = g
-  const dist = new Float32Array(w * h).fill(Infinity)
-  const heap: number[] = [], key: number[] = []
+  const dist = new Float32Array(w * h).fill(Infinity), done = new Uint8Array(w * h)
+  // Cells wait in bins narrower than the shortest step, so no cell in a bin can shorten the way to another in the same bin.
+  // That gives the same distances as a sorted queue, without the sorting.
+  const width = cell * 0.99
+  let first = new Int32Array(1024).fill(-1), next = new Int32Array(w * h), item = new Int32Array(w * h), used = 0, last = -1
   const push = (i: number, d: number) => {
-    let k = heap.length
-    heap.push(i); key.push(d)
-    while (k > 0) {
-      const p = (k - 1) >> 1
-      if (key[p] <= d) break
-      heap[k] = heap[p]; key[k] = key[p]; k = p
-    }
-    heap[k] = i; key[k] = d
-  }
-  const pop = () => {
-    const top = heap[0], i = heap.pop()!, d = key.pop()!
-    const n = heap.length
-    if (n) {
-      let k = 0
-      for (;;) {
-        let c = 2 * k + 1
-        if (c >= n) break
-        if (c + 1 < n && key[c + 1] < key[c]) c++
-        if (key[c] >= d) break
-        heap[k] = heap[c]; key[k] = key[c]; k = c
-      }
-      heap[k] = i; key[k] = d
-    }
-    return top
+    const b = Math.floor(d / width)
+    if (b >= first.length) { const f = new Int32Array(Math.max(b + 1, first.length * 2)).fill(-1); f.set(first); first = f }
+    if (used === item.length) { const n = new Int32Array(used * 2), m = new Int32Array(used * 2); n.set(next); m.set(item); next = n; item = m }
+    item[used] = i; next[used] = first[b]; first[b] = used++
+    if (b > last) last = b
   }
   sources.forEach((s, k) => {
     const d = start ? start[k] : 0
     if (inside[s] && d < dist[s]) { dist[s] = d; push(s, d) }
   })
-  const done = new Uint8Array(w * h)
-  while (heap.length) {
-    const i = pop()
+  const step = AROUND.map(([dx, dy]) => (dx && dy ? Math.SQRT2 : 1) * cell), off = AROUND.map(([dx, dy]) => dy * w + dx)
+  for (let b = 0; b <= last; b++) for (let q = first[b]; q >= 0; q = first[b]) {
+    first[b] = next[q]
+    const i = item[q]
     if (done[i]) continue
     done[i] = 1
-    const x = i % w, y = (i / w) | 0
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-      if (!dx && !dy) continue
-      const nx = x + dx, ny = y + dy
-      if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue
-      const n = ny * w + nx
-      if (!inside[n] || done[n]) continue
-      if (dx && dy && (!inside[y * w + nx] || !inside[ny * w + x])) continue // no squeezing past corners
-      const d = dist[i] + (dx && dy ? Math.SQRT2 : 1) * cell * (cost ? cost(n) : 1)
+    const ways = to[i], here = dist[i]
+    for (let k = 0; k < 8; k++) {
+      if (!(ways & (1 << k))) continue
+      const n = i + off[k]
+      if (done[n]) continue
+      const d = here + (cost ? step[k] * cost[n] : step[k])
       if (d < dist[n]) { dist[n] = d; push(n, d) }
     }
   }

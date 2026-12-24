@@ -12,6 +12,8 @@ export type Run = (job: Omit<SimInput, 'record'>) => Promise<Summary>
 export interface Outcome {
   /** People who did not get out: overcome by smoke, or still inside after 8 minutes */
   lost: number
+  /** How many of them were overcome by smoke. The rest are still inside, often in a queue. Missing in designs the AI tested before this was kept. */
+  down?: number
   /** Seconds until the last person was out in the slowest run, or null if that did not happen in every run */
   clear: number | null
   /** The run these figures come from, so that same run can be shown */
@@ -37,7 +39,9 @@ export interface Analysis {
 
 const MAP_RUNS = 3, FIX_RUNS = 5
 /** Raised when the figures change meaning, so results saved earlier are measured again */
-const MEASURE = 'worst-run'
+const MEASURE = 'everyone-2'
+/** The one before it. AI designs from then are still good, only their figures need burning again. */
+export const OLD_MEASURE = 'everyone'
 
 async function outcome(d: Design, fire: { x: number; y: number }, size: FireSize, runs: number, run: Run): Promise<Outcome> {
   const n = people(d.model, d.settings)
@@ -46,13 +50,14 @@ async function outcome(d: Design, fire: { x: number; y: number }, size: FireSize
   const w = worstRun(all)
   return {
     lost: all[w].people - all[w].out,
+    down: all[w].overcome,
     clear: all.every((r) => r.clear !== null) ? Math.max(...all.map((r) => r.clear!)) : null,
     seed: w + 1,
   }
 }
 
-/** Worse first: more people lost, then slower to empty */
-const worse = (a: Outcome, b: Outcome) => b.lost - a.lost || (b.clear ?? 1e9) - (a.clear ?? 1e9)
+/** Worse first: more people not out, then more of them collapsed, then slower to empty */
+const worse = (a: Outcome, b: Outcome) => b.lost - a.lost || (b.down ?? 0) - (a.down ?? 0) || (b.clear ?? 1e9) - (a.clear ?? 1e9)
 
 export const burnable = (m: Model) => { const r = m.rooms.filter((q) => q.area >= 2); return r.length ? r : m.rooms }
 
@@ -78,12 +83,12 @@ export function versions(drawn: Design, patches: Patch[]) {
   return { patches, after: patches.reduce((d, p) => applyPatch(d.model, d.settings, p), drawn) }
 }
 
-export function analysisKey(drawn: Design, patches: Patch[], size: FireSize) {
+export function analysisKey(drawn: Design, patches: Patch[], size: FireSize, measure = MEASURE) {
   const g = drawn.model.grid
   let h = 2166136261
   const add = (v: number) => { h = Math.imul(h ^ v, 16777619) }
   for (const a of [g.wall, g.inside]) for (let i = 0; i < a.length; i++) add(a[i])
-  for (const c of JSON.stringify([g.cell, g.mPerPx, drawn.settings, drawn.model.exits, size, patches, MEASURE], sorted)) add(c.charCodeAt(0))
+  for (const c of JSON.stringify([g.cell, g.mPerPx, drawn.settings, drawn.model.exits, size, patches, measure], sorted)) add(c.charCodeAt(0))
   return (h >>> 0).toString(16)
 }
 /** Saving can change the order of an object's fields, which must not make a result look out of date. */

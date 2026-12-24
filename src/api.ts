@@ -10,9 +10,13 @@ import type { Model, Settings } from './core/types'
 /** Everything needed to replay a burn exactly, even if the plan is changed later */
 export interface Recording { result: Result; model: Model; settings: Settings; walls: Uint8Array }
 
+/** Sent when the server wants a sign-in, so the sign-in page can be shown */
+export const SIGNED_OUT = 'firetwin-signed-out'
+
 async function call(path: string, init?: RequestInit): Promise<Response> {
   let r: Response
   try { r = await fetch(`/api${path}`, init) } catch { throw new Error('The FireTwin server is not responding. Check that it is running.') }
+  if (r.status === 401 && path !== '/login') dispatchEvent(new Event(SIGNED_OUT))
   if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => null))?.error ?? 'Something went wrong on the server.'), { status: r.status })
   return r
 }
@@ -24,6 +28,10 @@ const EXT: Record<string, string> = { pdf: 'application/pdf', png: 'image/png', 
 let saving: Promise<unknown> = Promise.resolve()
 
 export const api = {
+  /** `needed` is true only when the app is online */
+  session: async (): Promise<{ needed: boolean; in: boolean }> => (await call('/session')).json(),
+  login: async (password: string) => { await call('/login', json('POST', { password })) },
+  logout: async () => { await call('/logout', { method: 'POST' }); dispatchEvent(new Event(SIGNED_OUT)) },
   plans: async (): Promise<PlanSummary[]> => { await saving; return (await call('/plans')).json() },
   plan: async (id: string): Promise<PlanDetail> => { await saving; return (await call(`/plans/${encodeURIComponent(id)}`)).json() },
   file: async (id: string) => (await call(`/plans/${encodeURIComponent(id)}/file`)).blob(),
@@ -39,7 +47,8 @@ export const api = {
   verify: async (id: string, q: VerifyRequest): Promise<Verdict> => (await call(`/plans/${id}/verify`, json('POST', q))).json(),
   risk: async (id: string): Promise<Analysis | null> => (await call(`/plans/${id}/risk`)).json(),
   saveRisk: async (id: string, a: Analysis) => { await call(`/plans/${id}/risk`, json('PUT', a)) },
-  ai: async (): Promise<{ on: boolean }> => (await call('/ai')).json(),
+  /** `local` is true when plans are kept on this computer */
+  ai: async (): Promise<{ on: boolean; local: boolean }> => (await call('/ai')).json(),
   setAi: async (on: boolean): Promise<{ on: boolean }> => (await call('/ai', json('PUT', { on }))).json(),
   engineerRun: async (id: string): Promise<EngineerRun | null> => (await call(`/plans/${id}/engineer`)).json(),
   /** Runs the AI engineer, reporting each step as it happens */

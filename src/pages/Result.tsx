@@ -3,13 +3,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Attempt } from '../../server/engineer'
 import type { BurnSummary } from '../../server/schema'
 import { api } from '../api'
-import { analyse, analysisKey, burnable, fixName, measurable, versions, type Analysis, type Design, type FixResult, type RiskMap, type RoomRisk } from '../core/risk'
+import { analyse, analysisKey, burnable, fixName, measurable, versions, type Analysis, type Design, type FixResult, type Outcome, type RiskMap, type RoomRisk } from '../core/risk'
 import { applyPatch, check, people as headcount, type Place } from '../core/rules'
 import { MAX_PEOPLE } from '../core/sim'
 import type { Finding, Model, Patch } from '../core/types'
 import { PlanEditor } from '../PlanEditor'
 import { usePlan, type Ctx } from '../PlanLayout'
-import { BurnTable, clock, CrowdNote, Notice, Steps, useTitle } from '../parts'
+import { BurnTable, clock, Compare, CrowdNote, Notice, Split, Steps, useTitle } from '../parts'
 import { Pool } from '../pool'
 import { firstWork } from '../work'
 import { Assumptions } from './Assumptions'
@@ -18,7 +18,9 @@ import { Findings } from './Findings'
 import { amount, FireView, MapView, ModelView } from './Stage'
 
 const FOOT = 0.3048
-type View = 'fire' | 'before' | 'after' | 'model' | 'ai'
+/** The AI engineer is hidden for now. Set to true to bring it back. The AI still reads new plans and checks their exits. */
+const SHOW_ENGINEER: boolean = false
+type View = 'fire' | 'before' | 'after' | 'model' | 'ai' | 'aimap'
 type At = { x: number; y: number }
 
 export function ResultPage() {
@@ -157,7 +159,7 @@ function Result({ plan, drawing, walls, work, note, drawn: made, update, redraw,
   const saves = (f: Finding) => { const r = effect(f); return r && base ? base.lost - r.lost : 0 }
   const says = (f: Finding) => {
     const r = effect(f), n = saves(f)
-    if (n >= 0.5) return `Fixing it alone saves ${whole(n)} ${whole(n) === 1 ? 'person' : 'people'}`
+    if (n >= 0.5) return `Fixing it alone gets ${whole(n).toLocaleString('en')} more ${whole(n) === 1 ? 'person' : 'people'} out in time`
     if (r?.clear && base?.clear && base.clear - r.clear >= 5) return `Fixing it gets everyone out ${clock(base.clear - r.clear)} sooner`
     if (!f.fix) return 'Cannot be fixed for you. Open it to see why'
     return measurable(f.fix.patch) && running && !known ? 'The safety code asks for this. Testing the fix…' : 'The safety code asks for this'
@@ -174,7 +176,7 @@ function Result({ plan, drawing, walls, work, note, drawn: made, update, redraw,
   const aiDesign = useMemo(() => attempt && attempt.patches.reduce((d, p) => applyPatch(d.model, d.settings, p), drawn), [attempt, drawn])
   const keyOf = (q: Attempt) => analysisKey(drawn, q.patches, size)
   const view: View = !before ? 'before' : picked?.view ?? 'fire'
-  const point = (id: string, place: Place) => { setMarked({ id, place }); setPicked({ view: 'model' }) }
+  const point = (id: string, place: Place) => { setMarked({ id, place }); setPicked({ view: 'model' }); toStage() }
   const show = (v: View) => { setMarked(null); setPicked({ view: v }) }
   const fire = picked?.fire ?? deadliest
   // Each side plays the very run its number comes from, so the picture and the number always agree.
@@ -185,6 +187,12 @@ function Result({ plan, drawing, walls, work, note, drawn: made, update, redraw,
     const one = { title: fixed ? 'Before' : 'As drawn', design: drawn, seed }
     return fixed ? [one, { title: 'After', design: now.after, seed: seedAfter }] : [one]
   }, [drawn, now, fixed, seed, seedAfter])
+  // An AI design is shown the same way: the deadliest fire as drawn, and the same fire in its design.
+  const aiFire = known && worst(known.before)
+  const aiTakes = useMemo(() => {
+    const to = attempt?.map.rooms.find((r) => r.room === aiFire?.room)
+    return aiDesign && attempt ? [{ title: 'Before', design: drawn, seed: aiFire?.seed }, { title: `AI design ${attempt.n}`, design: aiDesign, seed: to?.lost ? to.seed : aiFire?.seed }] : null
+  }, [aiDesign, attempt, aiFire, drawn])
   const [spot, setSpot] = useState<At | null>(null)
   useEffect(() => setSpot(null), [key])
 
@@ -202,16 +210,17 @@ function Result({ plan, drawing, walls, work, note, drawn: made, update, redraw,
   const top = Math.max(0, ...(before ? before.rooms : running?.rooms ?? []).map((r) => r.lost), a ? worst(a.after).lost : 0, attempt ? worst(attempt.map).lost : 0)
   const name = (r: { room: number }) => model.rooms[r.room].name
   const soFar = !before && running?.rooms.length ? [...running.rooms].sort((p, q) => q.lost - p.lost)[0] : null
-  const tabs: [View, string][] = [['fire', picked?.fire ? `Fire in ${picked.fire.name}` : fixed ? 'Before and after' : 'Deadliest fire'], ['before', fixed ? 'Every room, before' : 'Every room'], ...(fixed && a ? [['after', 'Every room, after'] as [View, string]] : []), ['model', '3D plan'], ...(attempt ? [['ai', `AI design ${attempt.n}`] as [View, string]] : [])]
+  const tabs: [View, string][] = [['fire', picked?.fire ? `Fire in ${picked.fire.name}` : fixed ? 'Before and after' : 'Deadliest fire'], ['before', fixed ? 'Every room, before' : 'Every room'], ...(fixed && a ? [['after', 'Every room, after'] as [View, string]] : []), ['model', '3D plan'], ...(attempt ? [['ai', `AI design ${attempt.n}`], ['aimap', 'AI, every room']] as [View, string][] : [])]
 
   return (
     <main>
       <section className="stage">
-        {view === 'fire' && fire ? <FireView key={`${key}${fixed}`} takes={takes} fire={fire} size={size} />
+        {view === 'ai' && aiTakes && aiFire ? <FireView key={`ai${attempt!.n}`} takes={aiTakes} fire={aiFire} size={size} />
+          : view === 'fire' && fire ? <FireView key={`${key}${fixed}`} takes={takes} fire={fire} size={size} />
           : view === 'model' ? <ModelView design={current} marker={marked?.place ?? null} spot={spot} onSpot={setSpot}
               onBurn={() => { setPicked({ view: 'fire', fire: { ...spot!, name: 'your spot' } }); void keep('Your own spot', current, spot!) }} />
-          : <MapView design={view === 'ai' && aiDesign ? aiDesign : view === 'after' && a ? now.after : drawn} top={top} focus={before && view === 'before' ? before.worst : undefined}
-              rooms={(view === 'ai' && attempt ? attempt.map : view === 'after' && a ? a.after : before)?.rooms ?? running?.rooms ?? NONE} />}
+          : <MapView design={view === 'aimap' && aiDesign ? aiDesign : view === 'after' && a ? now.after : drawn} top={top} focus={before && view === 'before' ? before.worst : undefined}
+              rooms={(view === 'aimap' && attempt ? attempt.map : view === 'after' && a ? a.after : before)?.rooms ?? running?.rooms ?? NONE} />}
         {before && <div className="switch" role="group" aria-label="View">{tabs.map(([v, l]) => <button key={v} aria-pressed={view === v} className={view === v ? 'on' : ''} onClick={() => (v === 'fire' && view !== 'fire' ? setPicked(null) : show(v))}>{l}</button>)}</div>}
       </section>
       <aside>
@@ -225,13 +234,10 @@ function Result({ plan, drawing, walls, work, note, drawn: made, update, redraw,
               { label: 'Burning every room', state: 'now', detail: `${running?.rooms.length ?? 0} of ${rooms} rooms done` },
               { label: 'Test each fix', state: 'next' },
             ]} />
-            {soFar && <p className="hint">{soFar.lost > 0 ? <>Worst so far: a fire in <b>{name(soFar)}</b>, where {whole(soFar.lost)} of {crowd} people may not get out.</> : 'So far, everyone gets out.'}</p>}
+            {soFar && <p className="hint">{soFar.lost > 0 ? <>Worst so far: a fire in <b>{name(soFar)}</b>, where {whole(soFar.lost).toLocaleString('en')} of {crowd.toLocaleString('en')} people are not out after 8 minutes.</> : 'So far, everyone gets out.'}</p>}
           </>}
         </> : <Verdict before={before!} after={fixed ? a?.after ?? null : null} fixed={fixed} problems={problems.length} crowd={crowd} all={headcount(model, settings)} name={name} />}
-        {deadliest && fixed && a && base && <div className="result"><dl>
-          <div><dt>Before</dt><dd className={base.lost ? 'bad' : 'good'}>{amount(base.lost)}</dd></div>
-          <div><dt>After</dt><dd className={same(a).lost ? 'bad' : 'good'}>{amount(same(a).lost)}</dd></div>
-        </dl><p className="hint">People who do not get out when the fire starts in {name(deadliest)}.</p></div>}
+        {deadliest && fixed && a && base && <div className="result"><Compare before={base} after={same(a)} /><p className="hint">People, when the fire starts in {name(deadliest)}.</p></div>}
         {deadliest && <CrowdNote people={headcount(model, settings)} />}
         {error && <p className="error" role="alert">{error}{deadliest && !a && !running && <> <button className="link" onClick={() => setTries(tries + 1)}>Try again</button></>}</p>}
         {note && <p className="hint" role="alert">{note}</p>}
@@ -244,43 +250,48 @@ function Result({ plan, drawing, walls, work, note, drawn: made, update, redraw,
           {list.length > 0 && <><h2>What to fix, worst first</h2>
             <Findings items={list} says={says} open={marked?.id} busy={!!running && !known} model={current.model} onShow={point} onFix={(p) => fix([...chosen, p])} /></>}
           {extras.length > 0 && <><h2>Not required, but it helps</h2>
-            <Findings items={extras} title={(f) => f.fix!.label} says={(f) => `By itself it saves ${whole(saves(f))} ${whole(saves(f)) === 1 ? 'person' : 'people'} in the plan as drawn`} busy={!!running && !known} open={marked?.id} model={current.model} onShow={point} onFix={(p) => fix([...(fixed ? chosen : []), p])} /></>}
+            <Findings items={extras} title={(f) => f.fix!.label} says={(f) => `By itself it gets ${whole(saves(f)).toLocaleString('en')} more ${whole(saves(f)) === 1 ? 'person' : 'people'} out in time, in the plan as drawn`} busy={!!running && !known} open={marked?.id} model={current.model} onShow={point} onFix={(p) => fix([...(fixed ? chosen : []), p])} /></>}
         </>}
         <Assumptions key={JSON.stringify([settings, size])} model={model} />
         {deadliest && <>
           <More title="Every room" count={before!.rooms.length}>
             <table className="rooms">
-              <thead><tr><th>Fire starts in</th><th>{fixed ? 'Before' : 'Not out'}</th>{fixed && a && <th>After</th>}</tr></thead>
+              <thead><tr><th>Fire starts in</th>{fixed ? <><th>Before</th>{a && <th>After</th>}</> : <><th>Collapsed</th><th>Still inside</th></>}</tr></thead>
               <tbody>{[...before!.rooms].sort((p, q) => q.lost - p.lost).map((r) => {
                 const later = fixed && a?.after.rooms.find((q) => q.room === r.room)
-                return <tr key={r.room} onClick={() => { setMarked(null); setPicked({ view: 'fire', fire: { x: r.x, y: r.y, name: name(r), room: r.room } }) }}>
-                  <td><button className="link" title="Watch this fire">{name(r)}</button></td><td className={r.lost ? 'bad' : 'good'}>{amount(r.lost)}</td>{later && <td className={later.lost ? 'bad' : 'good'}>{amount(later.lost)}</td>}</tr>
+                return <tr key={r.room} onClick={() => { setMarked(null); setPicked({ view: 'fire', fire: { x: r.x, y: r.y, name: name(r), room: r.room } }); toStage() }}>
+                  <td><button className="link" title="Watch this fire">{name(r)}</button></td>{fixed ? <><Cell o={r} />{later && <Cell o={later} />}</> : [r.down ?? 0, r.lost - (r.down ?? 0)].map((v, i) => <td key={i} className={v ? 'bad' : 'good'}>{amount(v)}</td>)}</tr>
               })}</tbody>
             </table>
-            <p className="hint">People not getting out. Click a room to watch that fire.</p>
+            <p className="hint">People not out after 8 minutes. Click a room to watch that fire.</p>
           </More>
           {(['unknown', 'ok'] as const).map((l) => { const items = findings.filter((f) => f.level === l && !extras.includes(f)); return items.length > 0 && <More key={l} title={l === 'ok' ? 'Already fine' : 'Check these yourself, a drawing cannot show them'} count={items.length}><Findings items={items} model={current.model} onShow={point} open={marked?.id} /></More> })}
           {!!burns?.length && <More title="Past burns" count={burns.length}><BurnTable burns={burns} /></More>}
-          {known && !running && <Engineer drawn={drawn} runKey={drawnKey} size={size} before={known.before} shown={view === 'ai' ? attempt : null}
-            inUse={(q) => fixed && keyOf(q) === key} onShow={(q) => { setAttempt(q); show('ai') }} onUse={useAttempt} />}
-          <p className="hint">Each room is burned 3 times and each fix 5 times, with people in different places. Every number is the worst of those, to be on the safe side. This compares designs. It does not predict a real fire. Checked against the Building Code of Pakistan, Fire Safety Provisions 2016, for new buildings. A licensed fire engineer must confirm the design.</p>
+          {SHOW_ENGINEER && known && !running && <Engineer drawn={drawn} runKey={drawnKey} size={size} before={known.before} shown={view === 'ai' || view === 'aimap' ? attempt : null}
+            inUse={(q) => fixed && keyOf(q) === key} onShow={(q, clicked) => { setAttempt(q); show('ai'); if (clicked) toStage() }} onUse={useAttempt} />}
+          <p className="hint">Each room is burned 3 times and each fix 5 times, with people in different places. Every number is the worst of those, to be on the safe side. Each burn follows everyone on the floor for 8 minutes. This compares designs. It does not predict a real fire. Checked against the Building Code of Pakistan, Fire Safety Provisions 2016, for new buildings. A licensed fire engineer must confirm the design.</p>
         </>}
       </aside>
     </main>
   )
 }
+/** In a narrow window the model is above the text, so a click that changes it must bring it back into view. */
+const toStage = () => setTimeout(() => document.querySelector('.stage')?.scrollIntoView({ block: 'nearest' }), 60)
 const NONE: RoomRisk[] = []
 /** The deadliest fire as drawn, after the fixes */
 const same = (a: Analysis) => a.after.rooms.find((r) => r.room === a.before.worst)!
+
+/** Everyone not out, with the collapsed among them named */
+const Cell = ({ o }: { o: Outcome }) => <td className={o.lost ? 'bad' : 'good'}>{amount(o.lost)}{!!o.down && <small>{amount(o.down)} collapsed</small>}</td>
 
 const More = ({ title, count, children }: { title: string; count: number; children: React.ReactNode }) => <details><summary className="group"><span>{title} <em>{count}</em></span></summary>{children}</details>
 
 function Verdict({ before, after, fixed, problems, crowd, all, name }: { before: RiskMap; after: RiskMap | null; fixed: boolean; problems: number; crowd: number; all: number; name: (r: RoomRisk) => string }) {
   if (fixed && !after) return <div className="verdict"><h1>Burning the fixed design</h1><p>The same fires, in every room again.</p></div>
   const w = worst(after ?? before), n = whole(w.lost), left = `${problems} ${problems === 1 ? 'thing does' : 'things do'} not meet the safety code`
-  return n ? <div className="verdict bad"><h1>{fixed ? 'Still not safe' : 'Not safe yet'}: {n} of {crowd} people may not get out</h1><p>This happens if the fire starts in <b>{name(w)}</b>, the worst place for it.{!!problems && ` ${left}.`}</p></div>
+  return n ? <div className="verdict bad"><h1>{fixed ? 'Still not safe' : 'Not safe yet'}: {n.toLocaleString('en')} of {crowd.toLocaleString('en')} people are not out after 8 minutes</h1><p>This happens if the fire starts in <b>{name(w)}</b>, the worst place for it. <Split {...w} />.{!!problems && ` ${left}.`}</p></div>
     // Never "everyone" when only part of the crowd could be followed
-    : problems || all > crowd ? <div className="verdict warn"><h1>{all > crowd ? `All ${crowd} people we could simulate got out` : 'Everyone gets out'}{problems ? `, but ${left}` : ''}</h1><p>We burned every room, and nobody was left behind.</p></div>
+    : problems || all > crowd ? <div className="verdict warn"><h1>{all > crowd ? `All ${crowd.toLocaleString('en')} people we could simulate got out` : 'Everyone gets out'}{problems ? `, but ${left}` : ''}</h1><p>We burned every room, and nobody was left behind.</p></div>
       : <div className="verdict good"><h1>Everyone gets out, and nothing is left to fix</h1><p>We burned every room{fixed ? ' again, with the fixes' : ''}, and nobody was left behind.</p></div>
 }
 
