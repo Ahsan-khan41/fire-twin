@@ -6,7 +6,7 @@ import { FRAME, type Result } from './core/sim'
 export function useClip(end: number, show: (t: number) => void) {
   const [t, setT] = useState(0)
   const [playing, setPlaying] = useState(true)
-  const [speed, setSpeed] = useState(4)
+  const [speed, setSpeed] = useState(8)
   const now = useRef(0)
   const latest = useRef(show)
   latest.current = show

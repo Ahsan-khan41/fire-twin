@@ -33,6 +33,11 @@ export const setup = z.strictObject({
   /** Set once the writing has been read: by what, and whether that gave the scale */
   read: z.strictObject({ by: z.enum(['app', 'claude']), scale: z.boolean() }).optional(),
   toggles: z.record(shortId, z.boolean()),
+  /** Claude's check of the exits: what it took out by itself, and what a person has to decide */
+  checked: z.strictObject({
+    removed: z.array(z.strictObject({ id: shortId, why: z.string().max(200) })).max(300),
+    asks: z.array(z.strictObject({ id: shortId.optional(), kind: z.enum(['door', 'stair']), ...at, why: z.string().max(200) })).max(300),
+  }).optional(),
 })
 
 const exit = z.strictObject({
@@ -62,6 +67,8 @@ export const work = z.strictObject({
   size: fireSize,
   /** Problems left at the last check; null when the design has not been checked since it changed */
   toFix: z.number().int().nonnegative().nullable(),
+  /** People who do not get out in the worst fire, for the design as it stands; missing until it is burned */
+  lost: n.nonnegative().nullable().optional(),
 })
 
 const time = n.nonnegative().nullable()
@@ -89,12 +96,18 @@ export const engineerRequest = z.strictObject({
 })
 /** A picture of the plan for Claude to read, base64 PNG */
 export const readRequest = z.strictObject({ image: z.base64().max(10_000_000), w: z.number().int().min(1).max(2000), h: z.number().int().min(1).max(2000) })
+/** The drawing with every possible way out labelled, for Claude to check */
+export const verifyRequest = z.strictObject({
+  image: z.base64().max(10_000_000), w: z.number().int().min(1).max(2000), h: z.number().int().min(1).max(2000), floor: z.enum(['ground', 'upper']),
+  marks: z.array(z.strictObject({ id: shortId, kind: z.enum(['door', 'stair']), width: n.positive(), open: z.boolean() })).max(300),
+})
+export type VerifyRequest = z.infer<typeof verifyRequest>
 export interface EngineerRun { key: string; attempts: Attempt[]; summary: string; best: number | null; cost: number; createdAt: string }
 
 export type Work = z.infer<typeof work>
 export type Setup = z.infer<typeof setup>
 export type NewBurn = z.infer<typeof newBurn>
 
-export interface PlanSummary { id: string; name: string; use: Work['settings']['use'] | null; toFix: number | null; burns: number; createdAt: string; updatedAt: string }
+export interface PlanSummary { id: string; name: string; use: Work['settings']['use'] | null; toFix: number | null; lost: number | null; burns: number; createdAt: string; updatedAt: string }
 export interface PlanDetail { id: string; name: string; work: Work | null; burns: number; createdAt: string; updatedAt: string }
 export interface BurnSummary extends Omit<NewBurn, 'recording'> { id: string; planId: string; n: number; createdAt: string }

@@ -27,7 +27,7 @@ export async function readPlan(o: { client: Anthropic; model: string; image: str
       { type: 'text', text: ASK(o.w, o.h) },
     ] }],
   }, { signal: o.signal })
-  const failed = new Error('Claude could not read this drawing.')
+  const failed = new Error('The AI could not read this drawing.')
   if (r.stop_reason !== 'end_turn') throw failed
   let found: z.infer<typeof lines>
   try { found = lines.parse(JSON.parse(r.content.flatMap((c) => (c.type === 'text' ? [c.text] : [])).at(-1) ?? '')) } catch { throw failed }

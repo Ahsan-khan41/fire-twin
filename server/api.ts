@@ -9,7 +9,8 @@ import { claudeFrom, type Claude } from './claude'
 import { engineer, explain, type EngineerEvent } from './engineer'
 import { burnPool } from './pool'
 import { readPlan } from './read'
-import { engineerRequest, newBurn, readRequest, risk, work, type BurnSummary, type EngineerRun, type PlanDetail, type PlanSummary, type Work } from './schema'
+import { verifyExits } from './verify'
+import { engineerRequest, newBurn, readRequest, verifyRequest, risk, work, type BurnSummary, type EngineerRun, type PlanDetail, type PlanSummary, type Work } from './schema'
 
 interface PlanDoc { _id: string; name: string; fileId: ObjectId; fileType: string; work: Work | null; burns: number; createdAt: Date; updatedAt: Date }
 interface BurnDoc extends Omit<BurnSummary, 'id' | 'createdAt'> { _id: string; recordingId: ObjectId; createdAt: Date }
@@ -55,9 +56,9 @@ export function createApi(db: Db, claude: () => Claude = claudeFrom) {
   api.use(async (_req, res, next) => { res.set('Cache-Control', 'no-store'); await ready(); next() })
 
   api.get('/plans', async (_req, res) => {
-    const list = await plans.find({}, { projection: { name: 1, burns: 1, createdAt: 1, updatedAt: 1, 'work.toFix': 1, 'work.settings.use': 1 } }).sort({ updatedAt: -1 }).limit(500).toArray()
+    const list = await plans.find({}, { projection: { name: 1, burns: 1, createdAt: 1, updatedAt: 1, 'work.toFix': 1, 'work.lost': 1, 'work.settings.use': 1 } }).sort({ updatedAt: -1 }).limit(500).toArray()
     res.json(list.map((p): PlanSummary => ({
-      id: p._id, name: p.name, use: p.work?.settings.use ?? null, toFix: p.work?.toFix ?? null, burns: p.burns,
+      id: p._id, name: p.name, use: p.work?.settings.use ?? null, toFix: p.work?.toFix ?? null, lost: p.work?.lost ?? null, burns: p.burns,
       createdAt: p.createdAt.toISOString(), updatedAt: p.updatedAt.toISOString(),
     })))
   })
@@ -128,6 +129,18 @@ export function createApi(db: Db, claude: () => Claude = claudeFrom) {
     try { res.json(await readPlan({ ...claude(), ...q, signal: stop.signal })) } catch (e) {
       if (stop.signal.aborted) return
       console.error('Reading a plan:', (e as Error)?.message)
+      throw new HttpError(502, explain(e))
+    }
+  })
+  api.post('/plans/:id/verify', express.json({ limit: '12mb' }), async (req, res) => {
+    if (!(await aiOn())) throw new HttpError(403, 'AI is turned off.')
+    const q = verifyRequest.parse(req.body)
+    await getPlan(req.params.id)
+    const stop = new AbortController()
+    res.on('close', () => stop.abort())
+    try { res.json(await verifyExits({ ...claude(), ...q, signal: stop.signal })) } catch (e) {
+      if (stop.signal.aborted) return
+      console.error('Checking exits:', (e as Error)?.message)
       throw new HttpError(502, explain(e))
     }
   })

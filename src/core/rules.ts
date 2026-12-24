@@ -26,8 +26,17 @@ export const usable = (m: Model) => m.exits.filter((e) => e.open && e.cells.leng
 /** Stairs matter even on the ground-floor drawing, but only count as exits above it. */
 const stairs = (m: Model) => m.exits.filter((e) => e.kind === 'stair' && !e.added)
 
+const travelCache = new WeakMap<Uint8Array, Map<string, Float32Array>>()
+/** Metres' walk from every spot to the nearest exit. The last few are kept, because one check asks for the same one several times. */
 export function travelMap(m: Model): Float32Array {
-  return walk(m.grid, usable(m).flatMap((e) => e.cells))
+  const g = m.grid, from = usable(m).flatMap((e) => e.cells), key = from.join(), kept = travelCache.get(g.inside) ?? new Map<string, Float32Array>()
+  travelCache.set(g.inside, kept)
+  let d = kept.get(key)
+  if (!d) {
+    if (kept.size >= 6) kept.delete(kept.keys().next().value!)
+    kept.set(key, d = walk(g, from))
+  }
+  return d
 }
 
 function farthest(m: Model, d: Float32Array) {
@@ -49,7 +58,8 @@ function spots(m: Model): Spot[] {
   const near = new Float32Array(g.inside.length).fill(1e9)
   const out: Spot[] = []
   let next = wallside[0]
-  while (out.length < 36 && next !== undefined) {
+  const most = Math.max(36, Math.ceil(m.area / 150))
+  while (out.length < most && next !== undefined) {
     const d = walk(g, [next])
     out.push({ i: next, x: cx(g, next), y: cy(g, next), d })
     let far = 2.5
@@ -120,38 +130,78 @@ export function isPrivate(m: Model, r: Room) {
   return beside.length === 1 || (beside.length - deadEnds === 1 && deadEnds <= 2)
 }
 
-/** Best place for another exit: shortest worst-case walk, far from other exits, and off a shared space. */
-function suggestExit(m: Model, s: Settings, width: number): Exit | null {
-  const g = m.grid
-  const have = usable(m)
-  const now = have.length ? travelMap(m) : null
-  const sites = wallSites(g)
-  const id = `N${m.exits.filter((e) => e.added).length + 1}`
-  const picks: Exit[] = []
-  const step = Math.max(1.5, Math.sqrt(m.area) / 10)
-  for (const site of sites) {
-    const e = doorAt(g, site, width, id)
-    if (!e) continue
-    if (m.rooms[g.room[site.i]].area < Math.min(8, m.area * 0.04)) continue // not through a cupboard or toilet
-    if (stairs(m).some((q) => q.cells.includes(site.i))) continue
-    if (picks.some((p) => Math.hypot(p.x - e.x, p.y - e.y) < step)) continue
-    if (m.exits.some((q) => Math.hypot(q.x - e.x, q.y - e.y) < width)) continue
-    picks.push(e)
+/** Places along the outside wall where an exit could go, each with the walk to it. Kept, because the walks are slow to work out. */
+interface Site { exit: Exit; d: Float32Array; shut: boolean }
+const siteCache = new WeakMap<Uint8Array, Map<number, Site[]>>()
+function sitesFor(m: Model, width: number): Site[] {
+  const g = m.grid, byWidth = siteCache.get(g.inside) ?? new Map<number, Site[]>()
+  siteCache.set(g.inside, byWidth)
+  let all = byWidth.get(width)
+  if (!all) {
+    all = []
+    const step = Math.max(1.5, Math.sqrt(m.area) / 10)
+    for (const site of wallSites(g)) {
+      const e = doorAt(g, site, width, 'N0')
+      if (!e || all.some((p) => Math.hypot(p.exit.x - e.x, p.exit.y - e.y) < step)) continue
+      const room = m.rooms[g.room[site.i]]
+      if (room.area < Math.min(8, m.area * 0.04)) continue // not through a cupboard or toilet
+      if (stairs(m).some((q) => q.cells.includes(site.i))) continue
+      all.push({ exit: e, d: walk(g, e.cells), shut: isPrivate(m, room) })
+    }
+    byWidth.set(width, all)
   }
+  return all.filter(({ exit: e }) => !m.exits.some((q) => Math.hypot(q.x - e.x, q.y - e.y) < width))
+}
+const added = (m: Model) => m.exits.filter((e) => e.added).length
+
+/** The fewest new exits that bring everyone within `limit` metres' walk. `left` is the floor no exit on an outside wall can serve. */
+function planExits(m: Model, s: Settings, width: number, limit: number): { exits: Exit[]; left: number; through: Room[] } {
+  const g = m.grid, now = travelMap(m), sites = sitesFor(m, width), have = usable(m), chosen: Site[] = [], far: number[] = []
+  const stride = g.inside.length > 40000 ? 5 : 2
+  for (let i = 0; i < now.length; i += stride) if (g.inside[i] && now[i] > limit && now[i] < Infinity) far.push(i)
+  let left = far
+  // Off a shared space if at all possible: a room at the end of the route could be locked.
+  for (const shut of [false, true]) while (left.length && chosen.length < 20) {
+    let best: Site | null = null, most = 0
+    for (const q of sites) if (q.shut === shut && !chosen.includes(q)) {
+      let n = 0
+      for (const i of left) if (q.d[i] <= limit) n++
+      const clear = Math.min(1, ...[...have, ...chosen.map((c) => c.exit)].map((e) => Math.hypot(e.x - q.exit.x, e.y - q.exit.y) / 20))
+      const score = n * (1 + clear / 10) // of two about as good, the one farther from the other exits
+      if (n && score > most) { most = score; best = q }
+    }
+    if (!best) break
+    chosen.push(best)
+    left = left.filter((i) => best!.d[i] > limit)
+  }
+  // An early choice can turn out not to be needed once the later ones are in.
+  for (const q of [...chosen]) {
+    const rest = chosen.filter((c) => c !== q)
+    if (!far.some((i) => q.d[i] <= limit && rest.every((c) => c.d[i] > limit))) chosen.splice(chosen.indexOf(q), 1)
+  }
+  const first = added(m) + 1
+  return {
+    exits: chosen.map((q, k) => ({ ...q.exit, id: `N${first + k}`, ...(s.floor === 'upper' && { kind: 'stair' as const }) })),
+    left: left.length * stride * g.cell * g.cell, through: chosen.filter((q) => q.shut).map((q) => m.rooms[g.room[q.exit.cells[0]]]),
+  }
+}
+
+/** Best place for one more exit: shortest worst-case walk, far from other exits, and off a shared space. */
+function suggestExit(m: Model, s: Settings, width: number): Exit | null {
+  const g = m.grid, have = usable(m), now = have.length ? travelMap(m) : null
   const need = separationNeeded(m, s)
   let best: Exit | null = null, bestScore = Infinity
-  for (const e of picks) {
-    const d = walk(g, e.cells)
+  for (const { exit: e, d, shut } of sitesFor(m, width)) {
     let max = 0
     for (let i = 0; i < d.length; i++) if (g.inside[i]) {
       const v = now ? Math.min(now[i], d[i]) : d[i]
       if (v > max && v < Infinity) max = v
     }
     const apart = have.length ? Math.max(...have.map((h) => Math.hypot(h.x - e.x, h.y - e.y))) : need
-    const score = max + Math.max(0, need - apart) * 3 + (isPrivate(m, m.rooms[g.room[e.cells[0]]]) ? 100 : 0)
+    const score = max + Math.max(0, need - apart) * 3 + (shut ? 100 : 0)
     if (score < bestScore) { bestScore = score; best = e }
   }
-  return best && s.floor === 'upper' ? { ...best, kind: 'stair' } : best
+  return best && { ...best, id: `N${added(m) + 1}`, ...(s.floor === 'upper' && { kind: 'stair' as const }) }
 }
 
 /** 10.12.4.2 and 10.12.4.3 */
@@ -176,6 +226,8 @@ export function check(m: Model, s: Settings): Finding[] {
   const noun = s.floor === 'upper' ? 'stair' : 'exit'
   /** A plan only gives widths to within a couple of pixels. */
   const slack = Math.max(0.02, 2 * g.mPerPx)
+
+  const sprinklerPatch = (): Patch => ({ sprinklers: true, addEquipment: gridPoints(g, m.rooms, 3.5).map((p) => ({ type: 'sprinkler' as const, ...p })) })
 
   // --- Number of exits
   const required = load > 1000 ? 4 : load > 500 ? 3 : 2
@@ -222,11 +274,20 @@ export function check(m: Model, s: Settings): Finding[] {
     })
     const at = { x: cx(g, far.at), y: cy(g, far.at) }
     if (far.max > limit) {
-      const e = suggestExit(m, s, width)
+      // Sprinklers allow a longer walk, which can save building several stairs.
+      const plain = planExits(m, s, width, limit), wet = s.sprinklers ? null : planExits(m, { ...s, sprinklers: true }, width, travelLimit({ ...s, sprinklers: true }))
+      const spray = !!wet && (plain.exits.length - wet.exits.length >= 2 || wet.left < plain.left - 2)
+      const { exits: extra, left, through } = spray ? wet! : plain
+      const one = s.floor === 'upper' ? 'an outside stair' : 'an exit', many = s.floor === 'upper' ? 'outside stairs' : 'exits'
+      const names = [...new Set(through.map((q) => q.name))]
+      const adds = [spray && 'sprinklers', extra.length && (extra.length === 1 ? one : `${extra.length} ${many}`)].filter(Boolean).join(' and ')
       out.push({
         id: 'travel', level: 'critical', clause: 'Table 10.11.1', title: `${far.max.toFixed(0)} m walk to the nearest ${noun}`,
-        detail: `The limit is ${limit} m${s.sprinklers ? ' with sprinklers' : ''}. The marker shows the worst spot.`, at,
-        fix: e ? { label: `Add ${s.floor === 'upper' ? 'an outside stair' : 'an exit'}`, patch: { addExits: [e] } } : undefined,
+        detail: [`The limit is ${limit} m${s.sprinklers ? ' with sprinklers' : ''}. The red ring marks the worst spot, and the red line is the walk from there.`,
+          spray && `Sprinklers raise it to ${travelLimit({ ...s, sprinklers: true })} m, so fewer new ${many} are needed.`,
+          left > 2 && `About ${Math.round(left).toLocaleString('en')} m² is too deep inside for any ${noun} on an outside wall. An architect has to place an enclosed ${s.floor === 'upper' ? 'stair' : 'exit passage'} there.`,
+          names.length && `A new ${noun} is reached through ${names.join(', ')}, so ${names.length === 1 ? 'that room' : 'those rooms'} must never be locked, or the corridor must be extended.`].filter(Boolean).join(' '), at,
+        fix: adds ? { label: `Add ${adds}`, patch: { ...(spray && sprinklerPatch()), ...(extra.length && { addExits: extra }) } } : undefined,
       })
     } else out.push({ id: 'travel', level: 'ok', clause: 'Table 10.11.1', title: `Longest walk to an exit is ${far.max.toFixed(0)} m`, detail: `The limit is ${limit} m.`, at })
   }
@@ -262,7 +323,7 @@ export function check(m: Model, s: Settings): Finding[] {
         }
       : { id: `stair-${st.id}`, level: 'ok', clause: '10.16.5', title: `Stair ${st.id} is ${mm(st.width)} wide`, detail: `At least ${mm(minStair)} is needed.`, at: st })
   }
-  if (stairs(m).length && !s.riser) out.push({ id: 'riser', level: 'unknown', clause: '10.16.8', title: 'Step height is not on the plan', detail: `Enter it under Building. The limit is ${maxRiser(s)} mm.` })
+  if (stairs(m).length && !s.riser) out.push({ id: 'riser', level: 'unknown', clause: '10.16.8', title: 'Step height is not on the plan', detail: `Enter it under We assumed. The limit is ${maxRiser(s)} mm.` })
   if (s.storeys > 1 && !stairs(m).length) out.push({ id: 'nostair', level: 'unknown', clause: '10.16', title: 'No stairs found on the drawing', detail: 'If there is one, mark it with the Stair tool.' })
 
   // --- Doors
@@ -356,8 +417,8 @@ export function check(m: Model, s: Settings): Finding[] {
   if (!s.sprinklers) out.push({
     id: 'sprinkler', level: needSpr ? 'critical' : 'ok', clause: sprClause,
     title: needSpr ? 'Sprinklers required' : 'Sprinklers not required by size',
-    detail: needSpr ? `Triggered by ${highRise ? 'height over 18 m' : `${plural(s.storeys, 'storey')} and ${Math.round(gross).toLocaleString('en')} m² in total`}. The layout shown is indicative.` : 'They would still limit the fire. Try it in a burn.',
-    fix: { label: 'Add sprinklers', patch: { sprinklers: true, addEquipment: gridPoints(g, m.rooms, 3.5).map((p) => ({ type: 'sprinkler' as const, ...p })) } },
+    detail: 'Pipes in the ceiling with water heads that open by themselves above a fire. ' + (needSpr ? `Triggered by ${highRise ? 'height over 18 m' : `${plural(s.storeys, 'storey')} and ${Math.round(gross).toLocaleString('en')} m² in total`}. The layout shown is indicative.` : 'They would still limit the fire.'),
+    fix: { label: 'Add sprinklers', patch: sprinklerPatch() },
   })
   else out.push({ id: 'sprinkler', level: 'ok', clause: sprClause, title: 'Sprinklers in place', detail: 'Pipe sizing and water supply need a designer.' })
 
@@ -386,12 +447,45 @@ export function applyPatch(m: Model, s: Settings, p: Patch): { model: Model; set
 
 /** Applies fixes one at a time, re-checking after each because one fix can settle or change another. */
 export function fixAll(m: Model, s: Settings): { model: Model; settings: Settings; patches: Patch[] } {
-  const patches: Patch[] = []
+  const patches: Patch[] = [], tried = new Set<string>()
   for (let n = 0; n < 25; n++) {
-    const next = check(m, s).find((f) => f.fix && (f.level === 'critical' || f.level === 'fix'))
+    // A fix that was made and did not settle its problem would only be made again.
+    const open = check(m, s).filter((f) => f.fix && !tried.has(f.id + JSON.stringify(f.fix.patch)) && (f.level === 'critical' || f.level === 'fix'))
+    // Required sprinklers allow longer walks, and exits placed for the walk often settle the other exit rules too.
+    const next = open.find((f) => f.id === 'sprinkler') ?? open.find((f) => f.id === 'travel') ?? open[0]
     if (!next) break
+    tried.add(next.id + JSON.stringify(next.fix!.patch))
     ;({ model: m, settings: s } = applyPatch(m, s, next.fix!.patch))
     patches.push(next.fix!.patch)
   }
   return { model: m, settings: s, patches }
+}
+
+export interface Place { at: { x: number; y: number }[]; name?: string; route?: { x: number; y: number }[] }
+
+/** Where on the plan a finding is: the spot itself, or everywhere its fix would put something. */
+export function placeOf(f: Finding, m: Model): Place | null {
+  const p = f.fix?.patch, only = (q?: { x: number; y: number }) => (q ? [{ x: q.x, y: q.y }] : [])
+  if (f.id === 'travel' && f.at) return { at: only(f.at), name: f.level === 'ok' ? 'Longest walk' : 'Worst spot', route: routeOut(m, f.at) }
+  if (p?.addExits?.length) return { at: p.addExits.flatMap(only), name: p.addExits.length === 1 ? 'New way out here' : undefined }
+  if (p?.minDoor || p?.widen?.length) {
+    const wide = new Set(p.widen?.map((w) => w.id)), at = [...m.exits.filter((e) => wide.has(e.id)), ...(p.minDoor ? m.doors.filter((d) => d.width < p.minDoor!) : [])].flatMap(only)
+    if (at.length) return { at }
+  }
+  if (p?.addEquipment?.length) return { at: p.addEquipment.flatMap(only) }
+  return f.at ? { at: only(f.at) } : null
+}
+
+/** The shortest walk from a spot to its nearest exit, about one point per metre */
+function routeOut(m: Model, from: { x: number; y: number }): { x: number; y: number }[] {
+  const g = m.grid, d = travelMap(m), out = [{ x: from.x, y: from.y }]
+  let i = Math.floor(from.y / g.cell) * g.w + Math.floor(from.x / g.cell), last = d[i]
+  for (let n = 0; n < d.length && d[i] > 0 && d[i] < Infinity; n++) {
+    let next = i
+    for (const a of [-1, 0, 1]) for (const b of [-1, 0, 1]) { const j = i + b * g.w + a; if (g.inside[j] && d[j] < d[next]) next = j }
+    if (next === i) break
+    i = next
+    if (last - d[i] >= 1 || d[i] === 0) { out.push({ x: cx(g, i), y: cy(g, i) }); last = d[i] }
+  }
+  return out
 }

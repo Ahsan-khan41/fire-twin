@@ -2,7 +2,9 @@
 import { api } from './api'
 import { roomName, roughSizes, size, understand, type Reading, type Text } from './core/labels'
 import { bounds, type Raster } from './core/plan'
+import type { Model } from './core/types'
 import type { Drawing } from './load'
+import type { Verdict } from '../server/verify'
 
 export interface PlanReading extends Reading { by: 'app' | 'claude'; /** Why Claude could not be used, if it was meant to be */ note?: string }
 
@@ -12,7 +14,7 @@ export async function readDrawing(d: Drawing, walls: Uint8Array, planId: string)
     try {
       const r = understand(await withClaude(d, planId), walls, d.raster)
       if (r.labels.length) return { ...r, by: 'claude' }
-      note = 'Claude found no room names, so this computer read the drawing instead.'
+      note = 'The AI found no room names, so this computer read the drawing instead.'
     } catch (e) { note = `${(e as Error).message} This computer read the drawing instead.` }
   }
   // A PDF or SVG usually carries its own text, which beats reading it off the picture.
@@ -29,12 +31,15 @@ function scaled(src: CanvasImageSource, sx: number, sy: number, sw: number, sh: 
   return c
 }
 
-async function withClaude(d: Drawing, planId: string): Promise<Text[]> {
-  // Stays within the size every Claude model sees unresized, so positions come back in the same pixels.
-  const { width: w, height: h } = d.canvas
+/** Stays within the size every Claude model sees unresized, so positions come back in the same pixels. */
+function fit(w: number, h: number) {
   let k = Math.min(3, 1540 / Math.max(w, h))
   while (Math.ceil((w * k) / 28) * Math.ceil((h * k) / 28) > 1568) k *= 0.98
-  const c = scaled(d.canvas, 0, 0, w, h, k)
+  return k
+}
+
+async function withClaude(d: Drawing, planId: string): Promise<Text[]> {
+  const { width: w, height: h } = d.canvas, c = scaled(d.canvas, 0, 0, w, h, fit(w, h))
   const texts = await api.read(planId, { image: c.toDataURL('image/png').split(',')[1], w: c.width, h: c.height })
   return texts.map((t) => ({ text: t.text, x: (t.x / c.width) * w, y: (t.y / c.height) * h }))
 }
@@ -112,4 +117,22 @@ function inkBox({ w, h }: Raster, m: Uint8Array, ax: number, ay: number, bx: num
     x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y)
   }
   return x1 < 0 || y1 - y0 < 3 ? null : { x0, x1, y0, y1 }
+}
+
+/** Shows Claude the drawing with every possible way out labelled. Positions come back in the drawing's own pixels. */
+export async function checkExits(d: Drawing, m: Model, floor: 'ground' | 'upper', planId: string): Promise<Verdict> {
+  const { width: w, height: h } = d.canvas, k = fit(w, h), c = scaled(d.canvas, 0, 0, w, h, k), q = c.getContext('2d')!, g = m.grid
+  const marks = m.exits.slice(0, 300)
+  q.font = '600 13px sans-serif'; q.textAlign = 'center'; q.textBaseline = 'middle'
+  for (const e of marks) {
+    const x = (e.x / g.mPerPx + g.px0) * k, y = (e.y / g.mPerPx + g.py0) * k, half = q.measureText(e.id).width / 2 + 5
+    // Beside the opening, joined by a line, so the drawing under it stays visible.
+    const ly = y < c.height / 2 ? Math.max(12, y - 26) : Math.min(c.height - 12, y + 26)
+    q.strokeStyle = q.fillStyle = '#d0021b'; q.lineWidth = 2
+    q.beginPath(); q.arc(x, y, 5, 0, 7); q.moveTo(x, y); q.lineTo(x, ly); q.stroke()
+    q.fillRect(x - half, ly - 10, half * 2, 20)
+    q.fillStyle = '#fff'; q.fillText(e.id, x, ly)
+  }
+  const v = await api.verify(planId, { image: c.toDataURL('image/png').split(',')[1], w: c.width, h: c.height, floor, marks: marks.map(({ id, kind, width, open }) => ({ id, kind, width, open })) })
+  return { ...v, missed: v.missed.map((q) => ({ ...q, x: (q.x / c.width) * w, y: (q.y / c.height) * h })) }
 }

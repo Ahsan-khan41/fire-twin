@@ -29,21 +29,19 @@ export function range(runs: Summary[], get: (s: Summary) => number, show: (v: nu
   return a === b ? a : `${a}–${b}`
 }
 
-export function BurnTable({ burns, current, dates }: { burns: BurnSummary[]; current?: string; dates?: boolean }) {
+export function BurnTable({ burns, current }: { burns: BurnSummary[]; current?: string }) {
   const go = useNavigate()
   return (
     <table>
-      <thead><tr><th>Design</th>{dates && <th>ID</th>}<th>Out</th><th>Overcome</th><th>All out</th>{dates && <th>Date</th>}</tr></thead>
+      <thead><tr><th>Design</th><th>Out</th><th>Overcome</th><th>All out</th></tr></thead>
       <tbody>{burns.map((b) => {
         const to = `/plans/${b.planId}/burns/${b.id}`
         return (
           <tr key={b.id} className={current === b.id ? 'on' : ''} onClick={() => go(to)}>
-            <td><Link to={to} onClick={(e) => e.stopPropagation()}>{b.n}. {b.label}</Link></td>
-            {dates && <td className="id">{shortId(b.id)}</td>}
+            <td title={when(b.createdAt)}><Link to={to} onClick={(e) => e.stopPropagation()}>{b.n}. {b.label}</Link></td>
             <td>{range(b.runs, (r) => r.out)} of {b.runs[0].people}</td>
             <td className={b.runs.some((r) => r.overcome) ? 'bad' : 'good'}>{range(b.runs, (r) => r.overcome)}</td>
             <td>{b.runs.every((r) => r.clear !== null) ? range(b.runs, (r) => r.clear!, clock) : 'No'}</td>
-            {dates && <td>{when(b.createdAt)}</td>}
           </tr>
         )
       })}</tbody>
@@ -54,3 +52,9 @@ export function BurnTable({ burns, current, dates }: { burns: BurnSummary[]; cur
 export const CrowdNote = ({ people }: { people: number }) => people > MAX_PEOPLE
   ? <p className="error">Only {MAX_PEOPLE} of the {people.toLocaleString('en')} people on this floor were simulated. Real queues at the exits would be longer, so do not read this as everyone getting out.</p> : null
 export const BURN_NOTE = 'Each burn runs 5 times with different people; ranges show the spread. This compares designs. It does not predict a real fire.'
+
+export interface Step { label: string; state: 'done' | 'now' | 'next'; detail?: string }
+/** What the app has done by itself so far, and what is left */
+export const Steps = ({ steps }: { steps: Step[] }) => (
+  <ol className="steps" role="status">{steps.map((s) => <li key={s.label} className={s.state}><i aria-hidden /><span>{s.label}{s.detail && <small>{s.detail}</small>}</span></li>)}</ol>
+)

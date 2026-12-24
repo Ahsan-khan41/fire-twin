@@ -27,19 +27,19 @@ export function BurnPage() {
   if (error) return <Notice title={error.status === 404 ? 'Burn not found' : 'This burn could not be opened'} text={error.message} retry={error.status === 404 ? undefined : () => setTries(tries + 1)} />
   return (
     <main>
-      {rec?.id === burnId ? <Replay key={burnId} rec={rec!.data} design={`/plans/${plan.id}/design`} /> : <section className="stage"><p className="loading">Opening burn…</p></section>}
+      {rec?.id === burnId ? <Replay key={burnId} rec={rec!.data} back={`/plans/${plan.id}`} /> : <section className="stage"><p className="loading">Opening burn…</p></section>}
       <aside>
         <h2>{burn ? `Burn ${burn.n}: ${burn.label}` : 'Burn'}</h2>
         <BurnTable burns={burns} current={burnId} />
         {burn && <CrowdNote people={burn.people} />}
         <p className="hint">{BURN_NOTE}</p>
-        <Link className="button primary" to={`/plans/${plan.id}/design`}>Fix it or burn it again</Link>
+        <Link className="button primary" to={`/plans/${plan.id}`}>Back to the result</Link>
       </aside>
     </main>
   )
 }
 
-function Replay({ rec, design }: { rec: Recording; design: string }) {
+function Replay({ rec, back }: { rec: Recording; back: string }) {
   const { drawing } = usePlan()
   const host = useRef<HTMLDivElement>(null)
   const viewer = useRef<Viewer | null>(null)
@@ -72,7 +72,7 @@ function Replay({ rec, design }: { rec: Recording; design: string }) {
       </div>
       <div className="dock">
         <ClipControls clip={clip} />
-        <Link className="button" to={design}>Back to design</Link>
+        <Link className="button" to={back}>Back to the result</Link>
       </div>
     </section>
   )

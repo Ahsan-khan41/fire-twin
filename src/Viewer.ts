@@ -14,6 +14,8 @@ const PEOPLE = [0x5b8def, 0xffb020, 0x22c55e, 0xef4444].map((c) => new THREE.Col
 const CUT = 1.5
 
 export class Viewer {
+  /** The tool last picked, kept when a new view opens */
+  static hand = true
   onFloor?: (x: number, y: number) => void
   private renderer: THREE.WebGLRenderer
   private scene = new THREE.Scene()
@@ -60,6 +62,12 @@ export class Viewer {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement)
     this.controls.enableDamping = true
     this.controls.maxPolarAngle = Math.PI * 0.47
+    this.controls.zoomToCursor = true
+    this.controls.zoomSpeed = 1.6
+    this.controls.screenSpacePanning = false // dragging slides the building along the ground
+    this.controls.minDistance = 3
+    this.controls.addEventListener('start', () => { this.fly = undefined })
+    this.setHand(Viewer.hand)
 
     this.pin = new THREE.Group()
     const cone = new THREE.Mesh(new THREE.ConeGeometry(0.35, 1, 20), new THREE.MeshBasicMaterial({ color: 0xff5a1f }))
@@ -91,7 +99,9 @@ export class Viewer {
     this.observer.observe(host)
     const loop = () => {
       this.raf = requestAnimationFrame(loop)
+      this.travel()
       this.controls.update()
+      this.depth()
       this.animate()
       this.renderer.render(this.scene, this.camera)
     }
@@ -115,9 +125,8 @@ export class Viewer {
     const W = g.w * g.cell, D = g.h * g.cell, top = d.cutaway ? Math.min(H, CUT) : H
     this.frame = extent(d.model)
     this.inset = d.badges ? (this.host.clientWidth > 700 ? 200 : 50) : 0
-    this.fit()
     // Labels shrink with the building, or they would cover a small house.
-    this.unit = Math.min(1, Math.max(0.3, Math.max(this.frame.w, this.frame.d) / 32))
+    this.unit = Math.min(1.6, Math.max(0.3, Math.max(this.frame.w, this.frame.d) / 32))
     this.pin.scale.setScalar(Math.max(0.6, this.unit))
     const label = (t: string, x: number, y: number, z: number, c: string) => makeLabel(t, x, y, z, c, this.unit)
 
@@ -204,7 +213,7 @@ export class Viewer {
     }
 
     const placed = placeEquipment(this.building, {
-      equipment: d.model.equipment, exits: d.model.exits, H, top, scale: 1 + 0.8 * this.unit, across: (e) => this.runsAlongX(e, d.model),
+      equipment: d.model.equipment, exits: d.model.exits, H, top, scale: 1 + 0.8 * Math.min(1, this.unit), across: (e) => this.runsAlongX(e, d.model),
       wall: (x, y) => d.walls[Math.floor(y / g.mPerPx + g.py0) * d.imgW + Math.floor(x / g.mPerPx + g.px0)] > 0,
     })
     if (d.badges) {
@@ -222,13 +231,79 @@ export class Viewer {
     if (shape !== this.shape) { this.shape = shape; this.frameAll() }
   }
 
+  /** Moves the camera back just far enough to show the whole building between the panels that lie over the view. */
   frameAll() {
     if (!this.data) return
-    const { x, y, w, d } = this.frame
-    const { clientWidth: W, clientHeight: V } = this.host
-    const span = Math.max((w + 3) / Math.min(1.1, ((W - this.inset) / V || 1) * 0.76), d + 3) * 1.12
-    this.controls.target.set(x, 0, y + span * 0.03)
-    this.camera.position.set(x - span * 0.08, span * 0.95, y + span * 0.55)
+    const { x, y, w, d } = this.frame, { clientWidth: W, clientHeight: V } = this.host
+    const H = Math.min(this.data.settings.height, this.data.cutaway ? CUT : 99), box: THREE.Vector3[] = []
+    for (const a of [-0.5, 0.5]) for (const b of [0, H]) for (const c of [-0.5, 0.5]) box.push(new THREE.Vector3(x + a * w, b, y + c * d))
+    const right = this.inset, { top, bottom } = this.margin, side = 16
+    const wide = (2 * Math.max(80, W - right - side * 2)) / W, high = (2 * Math.max(80, V - top - bottom)) / V
+    this.fly = undefined
+    this.camera.clearViewOffset()
+    this.camera.aspect = W / V || 1
+    this.controls.target.set(x, 0, y)
+    let near = 1, far = 4000, mid = [0, 0]
+    for (let n = 0; n < 24; n++) {
+      const span = Math.sqrt(near * far)
+      this.camera.position.set(x - span * 0.08, span * 0.95, y + span * 0.55)
+      this.camera.lookAt(this.controls.target)
+      this.camera.updateMatrixWorld(); this.camera.updateProjectionMatrix()
+      const p = box.map((q) => q.clone().project(this.camera)), X = p.map((q) => q.x), Y = p.map((q) => q.y)
+      // A corner behind the camera projects to nonsense, and means the camera is far too close.
+      const behind = box.some((q) => q.clone().applyMatrix4(this.camera.matrixWorldInverse).z > -0.5)
+      const x0 = Math.min(...X), x1 = Math.max(...X), y0 = Math.min(...Y), y1 = Math.max(...Y)
+      if (!behind && x1 - x0 <= wide && y1 - y0 <= high) { far = span; mid = [(x0 + x1) / 2, (y0 + y1) / 2] } else near = span
+    }
+    this.camera.position.set(x - far * 0.08, far * 0.95, y + far * 0.55)
+    this.controls.maxDistance = far * 2.5
+    // Where the middle of the building should be, against where it is, as a share of the view
+    this.shift = [(mid[0] + right / W) / 2, -(mid[1] - (bottom - top) / V) / 2]
+    this.fit()
+  }
+
+  private shift = [0, 0]
+  /** Pixels covered by panels above and below. Set before the scene. */
+  margin = { top: 76, bottom: 92 }
+
+  /** Dragging moves the building with the hand on, and turns it with the hand off. The right button does the other. */
+  setHand(on: boolean) {
+    const { ROTATE, PAN, DOLLY } = THREE.MOUSE
+    this.controls.mouseButtons = { LEFT: on ? PAN : ROTATE, MIDDLE: DOLLY, RIGHT: on ? ROTATE : PAN }
+    this.controls.touches = { ONE: on ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_ROTATE }
+    this.renderer.domElement.style.cursor = on ? 'grab' : 'move'
+  }
+
+  private fly?: { p0: THREE.Vector3; t0: THREE.Vector3; p1: THREE.Vector3; t1: THREE.Vector3; at: number }
+  private flyTo(target: THREE.Vector3, distance: number) {
+    const t0 = this.fly?.t1 ?? this.controls.target, p0 = this.fly?.p1 ?? this.camera.position
+    const d = Math.min(this.controls.maxDistance, Math.max(this.controls.minDistance, distance))
+    this.fly = { p0: this.camera.position.clone(), t0: this.controls.target.clone(), t1: target.clone(), p1: p0.clone().sub(t0).setLength(d).add(target), at: performance.now() }
+  }
+  private travel() {
+    if (!this.fly) return
+    const { p0, t0, p1, t1, at } = this.fly, k = Math.min(1, (performance.now() - at) / 450), e = 1 - (1 - k) ** 3
+    this.camera.position.lerpVectors(p0, p1, e); this.controls.target.lerpVectors(t0, t1, e)
+    if (k === 1) this.fly = undefined
+  }
+  /** Below 1 comes closer, above 1 goes back */
+  zoom(by: number) {
+    const t = this.fly?.t1 ?? this.controls.target, p = this.fly?.p1 ?? this.camera.position
+    this.flyTo(t.clone(), p.distanceTo(t) * by)
+  }
+  /** Brings some places on the plan into the middle of the view */
+  look(at: { x: number; y: number }[]) {
+    if (!at.length) return
+    const X = at.map((p) => p.x), Y = at.map((p) => p.y), x0 = Math.min(...X), x1 = Math.max(...X), y0 = Math.min(...Y), y1 = Math.max(...Y)
+    const wide = Math.max(12, x1 - x0, y1 - y0), { clientWidth: W, clientHeight: V } = this.host
+    this.flyTo(new THREE.Vector3((x0 + x1) / 2, 0, (y0 + y1) / 2), wide * 2.1 * Math.max(1, V / Math.max(1, W - this.inset)))
+  }
+  /** Keeps the near and far limits close to what is in view. Too wide a range makes the floor flicker and show holes. */
+  private depth() {
+    const d = this.camera.position.distanceTo(this.controls.target), near = Math.max(0.1, d / 50), far = d * 4 + 500
+    if (Math.abs(near / this.camera.near - 1) < 0.05) return
+    this.camera.near = near; this.camera.far = far
+    this.camera.updateProjectionMatrix()
   }
 
   private runsAlongX(e: { x: number; y: number; width: number }, m: Model) {
@@ -287,10 +362,10 @@ export class Viewer {
     this.building.add(a)
   }
 
-  /** Centres the view in the part of the stage that the list does not cover */
+  /** Centres the building in the part of the stage that no panel covers */
   private fit() {
     const { clientWidth: w, clientHeight: h } = this.host
-    if (w && h) this.camera.setViewOffset(w, h, this.inset / 2, 0, w, h)
+    if (w && h) this.camera.setViewOffset(w, h, this.shift[0] * w, this.shift[1] * h, w, h)
     this.camera.updateProjectionMatrix()
   }
 
@@ -299,19 +374,38 @@ export class Viewer {
     if (p) this.pin.position.set(p.x, 0, p.y)
   }
 
-  /** Points at the place a finding is about */
-  setMarker(at: { x: number; y: number } | { x: number; y: number }[] | null) {
+  /** Points at places on the plan, with an optional name for the first and a walking route */
+  setMarker(at: { x: number; y: number }[], name?: string, route?: { x: number; y: number }[]) {
     clear(this.marker)
-    const H = 2.6, r = Math.max(0.5, this.unit)
-    const mat = new THREE.MeshBasicMaterial({ color: 0xffd60a, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthTest: false })
-    for (const p of [at ?? []].flat()) {
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.8 * r, 1.05 * r, 48), mat)
-    ring.rotation.x = -Math.PI / 2; ring.position.set(p.x, 0.1, p.y); ring.renderOrder = 20
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, H + 2, 8), mat)
-    beam.position.set(p.x, (H + 2) / 2, p.y); beam.renderOrder = 20
-    this.marker.add(ring, beam)
+    this.rings = []
+    if (!at.length) return
+    const r = Math.max(0.5, Math.min(1, this.unit)), paint = (color: number) => new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, depthTest: false, transparent: true })
+    if (route && route.length > 1) {
+      const line = new THREE.CatmullRomCurve3(route.map((p) => new THREE.Vector3(p.x, 0.15, p.y)))
+      const tube = new THREE.Mesh(new THREE.TubeGeometry(line, Math.min(400, route.length * 3), 0.2 * this.unit, 6), paint(0xe5190b))
+      tube.renderOrder = 19
+      this.marker.add(tube)
     }
+    if (at.length > 40) {
+      // Hundreds of separate rings would be slow to draw.
+      const all = new THREE.InstancedMesh(new THREE.RingGeometry(0.45 * r, 0.8 * r, 24).rotateX(-Math.PI / 2), paint(0xe5190b), at.length), m = new THREE.Matrix4()
+      at.forEach((p, i) => all.setMatrixAt(i, m.makeTranslation(p.x, 0.12, p.y)))
+      all.renderOrder = 20; all.frustumCulled = false
+      this.marker.add(all)
+      return
+    }
+    at.forEach((p, i) => {
+      const spot = new THREE.Group()
+      const halo = new THREE.Mesh(new THREE.RingGeometry(0.7, 1.45, 48), paint(0xffffff)), ring = new THREE.Mesh(new THREE.RingGeometry(0.8, 1.35, 48), paint(0xe5190b))
+      const dot = new THREE.Mesh(new THREE.CircleGeometry(0.4, 32), paint(0xe5190b))
+      halo.renderOrder = 20; ring.renderOrder = dot.renderOrder = 21
+      spot.add(halo, ring, dot)
+      spot.rotation.x = -Math.PI / 2; spot.position.set(p.x, 0.12, p.y)
+      this.marker.add(spot); this.rings.push(spot)
+      if (name && i === 0) { const l = makeLabel(name, p.x, 3.4, p.y, '#e5190b', 1.3 * this.unit); l.renderOrder = 30; this.marker.add(l) }
+    })
   }
+  private rings: THREE.Group[] = []
 
   /** Colours each room's floor and writes a figure over it. Rooms still being worked out are left out of `rooms`. */
   setHeat(rooms: { room: number; x: number; y: number; color: string; text: string; strong?: boolean }[] | null) {
@@ -332,7 +426,11 @@ export class Viewer {
     const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, depthWrite: false }))
     m.position.set((g.w * g.cell) / 2, 0.03, (g.h * g.cell) / 2)
     this.heat.add(m)
-    for (const r of rooms) if (r.text) this.heat.add(makeLabel(r.text, r.x, 1.2, r.y, r.strong ? '#17181a' : '#3c3f45', this.unit * (r.strong ? 1.35 : 1)))
+    for (const r of rooms) if (r.text) {
+      const l = makeLabel(r.text, r.x, 0.3, r.y + 0.9 * this.unit, r.strong ? '#17181a' : '#3c3f45', this.unit * (r.strong ? 1.35 : 1))
+      l.center.set(0.5, r.strong ? -0.3 : -0.42) // always just above the room's name on screen, from any side
+      this.heat.add(l)
+    }
   }
 
   /** Moves this view with another one */
@@ -454,6 +552,9 @@ export class Viewer {
   private animate() {
     const now = performance.now() / 1000
     if (this.pin.visible) this.pin.children[0].position.y = 1.0 + Math.sin(now * 4) * 0.15
+    // Markers keep a readable size however far away the camera is, and beat so the eye finds them.
+    const size = Math.max(0.6, this.camera.position.distanceTo(this.controls.target) / 45) * (1 + 0.18 * Math.sin(now * 5))
+    for (const q of this.rings) q.scale.setScalar(size)
     const r = this.result
     if (!r || !this.data) return
     const Q = r.hrr[Math.min(r.hrr.length - 1, Math.floor(this.time / FRAME))] ?? 0

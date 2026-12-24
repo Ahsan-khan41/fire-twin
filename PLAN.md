@@ -20,19 +20,32 @@ Then open http://localhost:5199. Run the tests with `pnpm test`; they use a temp
 
 Settings, all optional: `MONGODB_URI` (default `mongodb://127.0.0.1:27017`), `MONGODB_DB` (default `firetwin`), `PORT` (default 5199). For a production build, run `pnpm build` then `pnpm start`.
 
+## How it is used
+
+1. **Upload a floor plan.** This is the only required step.
+2. **The app works by itself.** It finds the walls, reads the names and sizes, works out the scale and the ways out, builds the 3D model, checks the code and burns every room. Rooms show up on the 3D map as they finish.
+3. **One page gives the answer.** How many people may not get out, where the worst fire is, that fire playing in 3D, and what to fix with what each fix achieves.
+4. **"Fix everything and burn again"** applies the fixes, burns every room again and plays before and after side by side.
+
+The 3D view can be moved, turned, zoomed and reset at any time, also while rooms are burning; before and after move together. Every problem that has a place has "Show me where", and the longest walk is drawn as a line to its exit. The app says "AI", never a product name.
+
+It asks one question, and only when no size can be read on the drawing: how wide is this building? What it had to assume (use, storeys, people, ceiling, fire type) is listed on the result and can be changed there. Drawing tools (exits, scale, walls, stairs, outdoors, room names) are behind "Something wrong? Correct it".
+
+With AI on, Claude also reads the drawing and double-checks the exits and stairs. It may take out a false exit by itself, because that can only make the building look worse. Anything that would make the building look safer waits for a person to say yes.
+
 ## Pages
 
 | Page | Link |
 |---|---|
 | All plans | `/plans` |
 | Add a plan | `/plans/new` |
-| Plan: scale, building details, corrections | `/plans/<id>/setup` |
-| 3D and checks: problems, fixes, start a burn | `/plans/<id>/design` |
-| Risk: the deadliest fire, ranked fixes, before and after, AI engineer | `/plans/<id>/risk` |
-| Burns: every burn of this plan | `/plans/<id>/burns` |
-| One burn, replayed | `/plans/<id>/burns/<burn id>` |
+| The result: verdict, fires in 3D, fixes, assumptions, past burns, AI engineer | `/plans/<id>` |
+| Correct the drawing | `/plans/<id>/correct` |
+| One past burn, replayed | `/plans/<id>/burns/<burn id>` |
 
-IDs are random, so links cannot be guessed. Changes save as you make them.
+Older links (`setup`, `design`, `risk`, `burns`) lead to the right page. IDs are random, so links cannot be guessed. Changes save as you make them.
+
+New exits are planned together: the fewest that bring everyone within the walking limit, off a shared space where possible. Sprinklers are suggested when their longer limit saves several stairs. Floor too deep inside for any outside wall is reported for an architect, not "fixed".
 
 ## What is stored
 
@@ -51,8 +64,8 @@ There are no user accounts. The server only answers requests from this computer;
 ## How it works
 
 1. **Upload** a PDF, PNG, JPG or SVG of one floor.
-2. **Check the reading.** The app finds walls, rooms, doors, windows and stairs. Set the scale from one known length, and correct mistakes with the Exits, Wall, Erase and Stair tools.
-3. **3D model.** Drawn by the app from what it read: walls, windows, doors, floors and room names. The uploaded picture is not used in it; it stays on the Plan page to check against. Every exit and piece of equipment is modelled where it is placed, with a symbol above it and a key at the top right.
+2. **Check the reading.** The app finds walls, rooms, doors, windows and stairs. The scale comes from the sizes written on it. Mistakes can be corrected with the Exits, Wall, Erase and Stair tools behind "Something wrong? Correct it".
+3. **3D model.** Drawn by the app from what it read: walls, windows, doors, floors and room names. The uploaded picture is not used in it; it stays on the correction page to check against. Every exit and piece of equipment is modelled where it is placed, with a symbol above it and a key at the top right.
 4. **Problems and fixes.** Each has a code clause, and most have a one-click fix.
 5. **Burn it.** Click where the fire starts. Smoke, flames and people play back on a timeline.
 6. **Fix and burn again.** Every burn is kept in a table for comparison.
@@ -60,7 +73,7 @@ There are no user accounts. The server only answers requests from this computer;
 
 ## AI engineer
 
-Off until someone turns it on, on the Risk page. The server refuses AI requests while it is off.
+Off until someone turns it on, at the bottom of any plan's result. The server refuses AI requests while it is off.
 
 Claude proposes a design, the code checks and the burn measure it, and Claude tries again, up to 6 times. The app picks the best design from the measurements: fewest code problems first, then fewest people not getting out. Claude's written conclusion is labelled as Claude's.
 
@@ -115,7 +128,7 @@ Anything a plan cannot show, such as step height or wall fire rating, is marked 
 - More than one floor at a time
 - DWG or DXF files (export a PDF first)
 - Room names and sizes are read off the drawing on this computer (Tesseract, no internet), or by Claude when AI is on. Very small writing can be missed, so names and the scale can be corrected
-- Unusual drawings can still be misread. The Plan page has tools for walls, stairs, exits and outdoor spaces
+- Unusual drawings can still be misread. The correction page has tools for walls, stairs, exits and outdoor spaces
 - Existing buildings, which have different limits
 - Hospitals, assembly halls and hotels
 - Fire doors, smoke extraction and stair pressurisation

@@ -2,6 +2,7 @@ import type { Setup, Work } from '../server/schema'
 import { buildModel, idx, stairAt } from './core/geometry'
 import { bounds, guessWalls, readWalls, type Raster } from './core/plan'
 import type { Model, Settings } from './core/types'
+import { FIRE_FOR } from './core/sim'
 import type { PlanReading } from './read'
 
 export const START: Settings = { use: 'office', storeys: 3, floor: 'upper', height: 3, sprinklers: false, alarm: false }
@@ -70,12 +71,20 @@ export function roomAt({ grid: g }: Model, x: number, y: number): number {
   return -1
 }
 
+/** A likely width in metres, used only to look for stairs before the real one is known */
+const PROBE = 20
+
 /** Fills in a plan from the writing on it */
 export function applyReading(w: Work, raster: Raster, walls: Uint8Array, r: PlanReading): Work {
   const s = w.setup.scale, k = r.metresPerPixel
   const settings = { ...w.settings, ...r.settings }
+  // Nothing on the drawing says which floor it is: one with no stairs is most likely a building with only a ground floor.
+  if (!r.settings.floor && !drawnModel(raster, walls, metresPerPixel(w.setup) || k || PROBE / Math.hypot(s.x1 - s.x0, s.y1 - s.y0), 'ground', w.setup.edits, {}, r.labels)?.exits.some((e) => e.kind === 'stair')) {
+    settings.floor = 'ground'
+    if (!r.settings.storeys) settings.storeys = 1
+  }
   if (settings.floor === 'upper') settings.storeys = Math.max(2, settings.storeys)
-  const setup: Setup = { ...w.setup, read: { by: r.by, scale: !!k }, names: r.labels, toggles: {}, ...(k ? { metres: Math.round(Math.hypot(s.x1 - s.x0, s.y1 - s.y0) * k * 1000) / 1000, unit: r.unit } : w.setup.metres ? {} : { unit: r.unit }) }
+  const setup: Setup = { ...w.setup, checked: undefined, read: { by: r.by, scale: !!k }, names: r.labels, toggles: {}, ...(k ? { metres: Math.round(Math.hypot(s.x1 - s.x0, s.y1 - s.y0) * k * 1000) / 1000, unit: r.unit } : w.setup.metres ? {} : { unit: r.unit }) }
   // Other words name a room only where nothing else does, so a stray note never divides one.
   const m = drawnModel(raster, walls, metresPerPixel(setup), settings.floor, setup.edits, {}, setup.names)
   if (m) {
@@ -83,5 +92,5 @@ export function applyReading(w: Work, raster: Raster, walls: Uint8Array, r: Plan
     const taken = new Set(r.labels.map(at))
     for (const q of r.others) { const id = at(q); if (id >= 0 && !taken.has(id)) { taken.add(id); setup.names = [...setup.names!, q] } }
   }
-  return { ...w, setup, settings, patches: [], fire: null, toFix: null }
+  return { ...w, setup, settings, size: FIRE_FOR[settings.use], patches: [], fire: null, toFix: null }
 }

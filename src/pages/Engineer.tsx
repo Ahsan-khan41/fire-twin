@@ -6,7 +6,7 @@ import { api } from '../api'
 import type { Design, RiskMap } from '../core/risk'
 import type { FireSize } from '../core/sim'
 import { usePlan } from '../PlanLayout'
-import { amount } from './RiskStage'
+import { amount } from './Stage'
 
 const worst = (m: RiskMap) => m.rooms.find((r) => r.room === m.worst)!
 
@@ -52,10 +52,10 @@ export function Engineer({ drawn, runKey, size, before, shown, inUse, onShow, on
     <>
       <h2 className="row"><span>AI engineer</span>{on && !doing && <button className="link" onClick={() => toggle(false)}>Turn off</button>}</h2>
       {!on ? <>
-        <p className="hint">Off. When on, Claude can suggest designs, and the burn tests each one. Starting it sends this plan's image, measurements and burn results to Anthropic's Claude API, which keeps them for 30 days. Runs are billed to your Claude API account.</p>
+        <p className="hint">Off. When on, it reads each new plan, double-checks its exits and stairs, and can suggest designs that the burn then tests. This sends the plan's image, measurements and burn results to Anthropic, the AI provider, which keeps them for 30 days. Use is billed to your AI account.</p>
         <button onClick={() => toggle(true)}>Turn on AI</button>
       </> : <>
-        {!mine && <p className="hint">Claude suggests a design, the burn tests it, and Claude tries again, up to 6 times. This sends the plan's image, measurements and burn results to Anthropic.</p>}
+        {!mine && <p className="hint">The AI suggests a design, the burn tests it, and the AI tries again, up to 6 times. This sends the plan's image, measurements and burn results to Anthropic, the AI provider.</p>}
         {mine && <ol className="attempts">{mine.attempts.map((a) => (
           <li key={a.n} className={shown?.n === a.n ? 'on' : ''}>
             <button className="link" onClick={() => onShow(a)}>{a.n}. {a.idea}</button>
@@ -65,7 +65,7 @@ export function Engineer({ drawn, runKey, size, before, shown, inUse, onShow, on
         ))}</ol>}
         {notes.map((n, i) => <p key={i} className="hint">Could not be built. {n}</p>)}
         {doing && <div className="progress" role="status"><progress /><span>{doing}…</span></div>}
-        {!doing && mine?.summary && <blockquote>{mine.summary}<footer>Written by Claude. The figures in the list above come from the burns.{mine.cost > 0 && ` This run cost about $${mine.cost.toFixed(2)}.`}</footer></blockquote>}
+        {!doing && mine?.summary && <blockquote>{mine.summary}<footer>Written by AI. The figures in the list above come from the burns.{mine.cost > 0 && ` This run cost about $${mine.cost.toFixed(2)}.`}</footer></blockquote>}
         {best && (inUse(best) ? <p className="good">Design {best.n} is in use.</p> : <button className="primary" onClick={() => onUse(best)}>Use design {best.n}</button>)}
         {doing ? <button onClick={() => stop.current?.abort()}>Stop</button>
           : <button className={mine ? '' : 'primary'} onClick={start}>{mine ? 'Run the AI engineer again' : 'Let AI redesign it'}</button>}

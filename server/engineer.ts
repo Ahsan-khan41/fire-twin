@@ -129,17 +129,17 @@ export async function engineer(o: { client: Anthropic; model: string; drawn: Des
     stop = msg.stop_reason
     summary = msg.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n').trim()
   }
-  if (!used) throw new Error(stop === 'refusal' ? 'Claude declined this request.' : 'Claude finished without testing a design. Try again.')
+  if (!used) throw new Error(stop === 'refusal' ? 'The AI declined this request.' : 'The AI finished without testing a design. Try again.')
   emit({ type: 'done', summary: stop === 'end_turn' ? summary : '', best: (best as { n: number } | null)?.n ?? null, cost })
 }
 
 /** A message the user can act on */
 export function explain(e: unknown): string {
-  if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError) return 'Claude did not accept the sign-in. Check ANTHROPIC_API_KEY in the .env file, then try again.'
-  if (e instanceof Anthropic.NotFoundError) return 'Claude does not know this model. Check ANTHROPIC_MODEL in the .env file, then try again.'
-  if (e instanceof Anthropic.RateLimitError) return 'Claude is limiting requests right now. Wait a minute, then try again.'
-  if (e instanceof Anthropic.APIConnectionError) return 'Claude could not be reached. Check the internet connection.'
-  if (e instanceof Anthropic.APIError) return `Claude returned an error. ${e.message.slice(0, 300)}`
-  if (e instanceof Anthropic.AnthropicError) return 'No Claude API sign-in was found. Add your key to ANTHROPIC_API_KEY in the .env file, then try again.'
+  if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError) return 'The AI service did not accept the sign-in. Check ANTHROPIC_API_KEY in the .env file, then try again.'
+  if (e instanceof Anthropic.NotFoundError) return 'The AI service does not know this model. Check ANTHROPIC_MODEL in the .env file, then try again.'
+  if (e instanceof Anthropic.RateLimitError) return 'The AI service is limiting requests right now. Wait a minute, then try again.'
+  if (e instanceof Anthropic.APIConnectionError) return 'The AI service could not be reached. Check the internet connection.'
+  if (e instanceof Anthropic.APIError) return `The AI service returned an error. ${e.message.slice(0, 300)}`
+  if (e instanceof Anthropic.AnthropicError) return 'No AI key was found. Add it to ANTHROPIC_API_KEY in the .env file, then try again.'
   return (e as Error)?.message || 'The AI engineer stopped unexpectedly.'
 }

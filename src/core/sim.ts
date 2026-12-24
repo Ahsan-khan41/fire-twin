@@ -12,6 +12,9 @@ export const FIRES: Record<FireSize, { label: string; alpha: number; peak: numbe
   ultra: { label: 'Very fast (foam, fuel)', alpha: 0.1876, peak: 8000 },
 }
 
+/** How fast a fire usually grows in each kind of building (EN 1991-1-2, Table E.5: homes, offices and classrooms medium, shops fast) */
+export const FIRE_FOR: Record<Settings['use'], FireSize> = { apartment: 'medium', office: 'medium', school: 'medium', shop: 'fast', factory: 'fast' }
+
 const T0 = 293, CP = 1.0, G = 9.81, SOFFIT = 2.1, HEAD = 1.6
 const SOOT = 0.05, CO = 0.03, HEAT = 20000 // yields in kg/kg, heat of combustion in kJ/kg
 /** The most people one burn follows. Bigger crowds are cut to this, and the pages say so. */

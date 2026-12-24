@@ -93,6 +93,21 @@ it('reads the writing on a plan, and says so when Claude cannot', async () => {
   expect(JSON.stringify(await bad.json())).toContain('could not read this drawing')
 })
 
+it('has Claude check the exits only while AI is on, and drops labels it made up', async () => {
+  const plan = await (await fetch(`${base}/plans?name=secret-name.png`, { method: 'POST', headers: { 'Content-Type': 'image/png' }, body: new Uint8Array([1]) })).json()
+  const verify = () => fetch(`${base}/plans/${plan.id}/verify`, json('POST', { image: 'AAAA', w: 400, h: 300, floor: 'ground', marks: [{ id: 'D1', kind: 'door', width: 1.2, open: true }] }))
+  await fetch(`${base}/ai`, json('PUT', { on: false }))
+  const before = asked.length
+  expect((await verify()).status).toBe(403)
+  expect(asked).toHaveLength(before)
+  await fetch(`${base}/ai`, json('PUT', { on: true }))
+  const why = 'It is a window.'
+  script = [[{ type: 'text', text: JSON.stringify({ marks: [{ id: 'D1', way_out: 'no', why }, { id: 'D9', way_out: 'no', why }], missed: [{ kind: 'exit', x: 10, y: 20, why }, { kind: 'exit', x: 999, y: 20, why }] }) }]]
+  expect(await (await verify()).json()).toEqual({ marks: [{ id: 'D1', way_out: 'no', why }], missed: [{ kind: 'exit', x: 10, y: 20, why }] })
+  expect(JSON.stringify(asked.at(-1))).toContain('D1: door, 1.20 m wide, counted as a way out')
+  expect(JSON.stringify(asked.at(-1))).not.toContain('secret-name')
+})
+
 it('reads the key and model from .env', () => {
   const dir = mkdtempSync(join(tmpdir(), 'firetwin-')), file = join(dir, '.env')
   try {

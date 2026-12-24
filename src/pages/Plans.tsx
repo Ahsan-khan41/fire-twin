@@ -20,19 +20,19 @@ export function PlansPage() {
       <div className="page">
         <div className="row"><h1>Plans</h1><Link className="button primary" to="/plans/new">Add a plan</Link></div>
         {!plans ? <p className="loading">Loading…</p> : !plans.length ? (
-          <div className="empty"><p>No plans yet. Add a floor plan to see it in 3D, check it and burn it.</p></div>
+          <div className="empty"><p>No plans yet. Add a floor plan to find out who gets out in a fire, and what to fix.</p></div>
         ) : (
           <div className="card"><table>
-            <thead><tr><th>ID</th><th>Plan</th><th>Use</th><th>Checks</th><th>Burns</th><th>Last changed</th><th><span className="sr">Delete</span></th></tr></thead>
+            <thead><tr><th>ID</th><th>Plan</th><th>Use</th><th>Result</th><th>Burns</th><th>Last changed</th><th><span className="sr">Delete</span></th></tr></thead>
             <tbody>{plans.map((p) => {
-              const to = `/plans/${p.id}/${p.toFix === null ? 'setup' : 'design'}`
+              const to = `/plans/${p.id}`
               return (
                 <tr key={p.id} onClick={() => go(to)}>
                   <td className="id"><Link to={to} title={p.id} onClick={(e) => e.stopPropagation()}>{shortId(p.id)}</Link></td>
                   <td className="name"><b>{p.name}</b></td>
                   <td>{p.use ? USES[p.use] : ''}</td>
-                  <td><span className={`status ${p.toFix ? 'bad' : p.toFix === 0 ? 'good' : 'none'}`}>{p.toFix === null ? 'Not checked' : p.toFix ? `${p.toFix} to fix` : 'Nothing to fix'}</span></td>
-                  <td>{p.burns ? <Link to={`/plans/${p.id}/burns`} onClick={(e) => e.stopPropagation()}>{p.burns}</Link> : 0}</td>
+                  <td><Status plan={p} /></td>
+                  <td>{p.burns}</td>
                   <td>{when(p.updatedAt)}</td>
                   <td className="act"><button className="icon" aria-label={`Delete ${p.name}`} title="Delete" onClick={(e) => { e.stopPropagation(); setDoomed(p) }}><Bin /></button></td>
                 </tr>
@@ -44,6 +44,12 @@ export function PlansPage() {
       {doomed && <Confirm plan={doomed} close={() => setDoomed(null)} gone={() => { setPlans((q) => q!.filter((x) => x.id !== doomed.id)); setDoomed(null) }} />}
     </div>
   )
+}
+
+/** People come first, then the code. Nothing is called fine before it has been burned. */
+function Status({ plan: { lost, toFix } }: { plan: PlanSummary }) {
+  const [c, t] = lost ? ['bad', `${Math.max(1, Math.round(lost))} may not get out`] : lost === null ? ['none', 'Not burned yet'] : toFix ? ['warn', `${toFix} to fix`] : ['good', 'Nothing to fix']
+  return <span className={`status ${c}`}>{t}</span>
 }
 
 const Bin = () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M4 7h16M9.500 7V4.500h5V7M6.500 7l.8 12.500h9.400l.8-12.500M10 11v5M14 11v5" /></svg>

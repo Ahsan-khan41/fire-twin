@@ -19,7 +19,7 @@ afterAll(async () => { await db.dropDatabase(); await client.close(); server.clo
 const work: Work = {
   setup: { thick: 4, edits: [{ type: 'wall', x0: 1, y0: 2, x1: 3, y1: 2 }], scale: { x0: 0, y0: 0, x1: 100, y1: 0 }, metres: 24, toggles: { D1: false } },
   settings: { use: 'shop', storeys: 2, floor: 'ground', height: 3, sprinklers: false, alarm: true },
-  patches: [{ widen: [{ id: 'S1', width: 1.5 }] }], fire: { x: 4, y: 5 }, size: 'fast', toFix: 3,
+  patches: [{ widen: [{ id: 'S1', width: 1.5 }] }], fire: { x: 4, y: 5 }, size: 'fast', toFix: 3, lost: 2.4,
 }
 const run = { people: 10, out: 9, overcome: 1, inside: 0, clear: null, exitLost: 80, detected: 30, sprinkler: null }
 const send = (path: string, method: string, body: unknown) => fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
@@ -33,7 +33,7 @@ it('stores a plan and returns it by ID', async () => {
   expect(back.work).toEqual(work)
   expect(new Uint8Array(await (await fetch(`${base}/plans/${p.id}/file`)).arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]))
   const row = (await (await fetch(`${base}/plans`)).json()).find((q: { id: string }) => q.id === p.id)
-  expect(row).toMatchObject({ name: 'Block A.png', use: 'shop', toFix: 3, burns: 0 })
+  expect(row).toMatchObject({ name: 'Block A.png', use: 'shop', toFix: 3, lost: 2.4, burns: 0 })
 })
 
 it('stores burns, numbers them in order and returns the recording intact', async () => {

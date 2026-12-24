@@ -1,11 +1,10 @@
 import { useCallback, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
 import type { Setup, Work } from '../../server/schema'
-import { people as headcount, USES } from '../core/rules'
 import { guessWalls, HOLLOW } from '../core/plan'
-import { readDrawing } from '../read'
-import { applyReading, roomAt, wallsFrom } from '../work'
-import type { Model, Room, Settings, Use } from '../core/types'
+import { prepare } from '../prepare'
+import { roomAt, wallsFrom } from '../work'
+import type { Room } from '../core/types'
 import { PlanEditor, type Tool } from '../PlanEditor'
 import { usePlan } from '../PlanLayout'
 import { useTitle } from '../parts'
@@ -17,10 +16,10 @@ const tidy = (v: number) => String(Math.round(v * 100) / 100)
 
 export function SetupPage() {
   const { plan, drawing, work, walls, drawn, update, redraw } = usePlan()
-  useTitle(plan.name)
+  useTitle(`Correct ${plan.name}`)
   const go = useNavigate()
   const { setup, settings } = work
-  const [tool, setTool] = useState<Tool>(setup.metres ? 'pick' : 'scale')
+  const [tool, setTool] = useState<Tool>('pick')
   const [reading, setReading] = useState(false)
   const [note, setNote] = useState('')
   const unit = setup.unit ?? 'm', per = unit === 'ft' ? FOOT : 1
@@ -31,7 +30,7 @@ export function SetupPage() {
   const inside = drawn?.doors ?? [], widths = (inside.length > 2 ? inside : [...inside, ...(drawn?.exits.filter((e) => e.kind === 'door') ?? [])]).map((d) => d.width).sort((a, b) => a - b)
   const door = widths[Math.floor(widths.length / 2)] ?? 0
   const looksFeet = unit === 'm' && door > 1.9 && door * FOOT > 0.5
-  const set = (s: Partial<Setup>) => redraw({ setup: { ...setup, ...s } })
+  const set = (s: Partial<Setup>) => redraw({ setup: { ...setup, checked: undefined, ...s } }) // Claude's check was of the old drawing
   const toMetres = (text: string, k: number) => { const v = Number(text) * k; return v > 0 && v <= 10000 ? v : null }
   /** A name belongs to a spot on the drawing, so it stays with its room when the walls change. It does not affect the fixes. */
   const rename = (r: Room, text: string) => {
@@ -47,12 +46,11 @@ export function SetupPage() {
     try {
       const old = best === HOLLOW && setup.thick !== best, base: Work = old ? { ...work, setup: { ...setup, thick: best, edits: [], toggles: {} } } : work
       const w = old ? wallsFrom(drawing.raster, best, []) : walls
-      const r = await readDrawing(drawing, w, plan.id)
-      if (!r.labels.length) setNote(r.note ?? 'No room names could be read. Type them below.')
+      const r = await prepare(drawing, w, base, plan.id)
+      if (!r.named) setNote(r.note ?? 'No room names could be read. Type them below.')
       else {
-        const next = applyReading(base, drawing.raster, w, r)
-        redraw(next)
-        setTyped(next.setup.metres ? tidy(next.setup.metres / (next.setup.unit === 'ft' ? FOOT : 1)) : '')
+        redraw(r.work)
+        setTyped(r.work.setup.metres ? tidy(r.work.setup.metres / (r.work.setup.unit === 'ft' ? FOOT : 1)) : '')
         setNote(r.note ?? '')
       }
     } catch (e) { setNote(`The drawing could not be read. ${(e as Error).message}`) } finally { setReading(false) }
@@ -85,19 +83,18 @@ export function SetupPage() {
         </div>
       </section>
       <aside>
+        <p className="hint">Only needed if something was read wrong. Changing the walls, exits or scale starts again from the plan as drawn, without the fixes.</p>
         {reading ? <div className="ask info" role="status"><span>Reading the drawing…</span></div>
           : !setup.read && <div className="ask"><span>The app can read the room names on this drawing and divide the rooms properly. This replaces the names below.</span><button className="primary" onClick={read}>Read the drawing</button></div>}
         {note && <p className="hint" role="alert">{note}</p>}
         <h2>Scale</h2>
         <label>Length of the orange line
-          <span className="unit"><input autoFocus={!setup.metres} type="number" min="1" step="0.1" value={typed} placeholder={unit === 'ft' ? 'e.g. 60' : 'e.g. 24'} onFocus={() => setTool('scale')}
+          <span className="unit"><input type="number" min="1" step="0.1" value={typed} placeholder={unit === 'ft' ? 'e.g. 60' : 'e.g. 24'} onFocus={() => setTool('scale')}
             onChange={(e) => { setTyped(e.target.value); set({ metres: toMetres(e.target.value, per) }) }} />
             <select aria-label="Unit" value={unit} onChange={(e) => setUnit(e.target.value as 'm' | 'ft')}><option value="m">m</option><option value="ft">ft</option></select></span>
         </label>
-        <p className="hint">{setup.metres && setup.read?.scale ? 'Worked out from the sizes written on the drawing. Check it against one you trust.' : setup.metres ? `Every width and distance depends on this.${door ? ` With it, the inside doors come out about ${length(door)} wide.` : ''}` : setup.read ? 'The sizes on this drawing were too small to read. Enter the real length of the orange line, which starts out across the whole building.' : 'Enter the real length to continue. The line starts out across the whole building.'}</p>
+        <p className="hint">{setup.metres && setup.read?.scale ? 'Worked out from the sizes written on the drawing. Check it against one you trust.' : setup.metres ? `Every width and distance depends on this.${door ? ` With it, the inside doors come out about ${length(door)} wide.` : ''}` : setup.read ? 'The sizes on this drawing were too small to read. Enter the real length of the orange line, which starts out across the whole building.' : 'Enter the real length. The line starts out across the whole building.'}</p>
         {looksFeet && <div className="ask"><span>The doors come out {door.toFixed(1)} m wide, about three times too big. Is this length in feet?</span><button className="primary" onClick={() => setUnit('ft')}>Yes, use feet</button></div>}
-        <h2>Building</h2>
-        <SettingsForm unit={unit} s={settings} m={drawn} change={(s) => redraw({ settings: { ...settings, ...s } })} />
         {drawn && <><div className="row"><h2>Rooms</h2>{setup.read && !reading && <button className="link" onClick={read}>Read again</button>}</div>
           <ul className="names">{drawn.rooms.map((r) => (
             <li key={`${r.id}-${r.x.toFixed(1)}-${r.y.toFixed(1)}-${r.name}`}>
@@ -114,23 +111,8 @@ export function SetupPage() {
         </label>}
         <div className="grow" />
         {drawn && <p className="found">Found {drawn.rooms.length} {drawn.rooms.length === 1 ? 'space' : 'spaces'}, {drawn.doors.length} inside doors, {drawn.exits.filter((e) => e.open).length} usable exits or stairs and {Math.round(drawn.area).toLocaleString('en')} m² of floor.</p>}
-        <button className="primary" disabled={!drawn} onClick={() => go(`/plans/${plan.id}/design`)}>Build 3D model</button>
+        <button className="primary" onClick={() => go(`/plans/${plan.id}`)}>Done, burn it again</button>
       </aside>
     </main>
-  )
-}
-
-function SettingsForm({ s, m, unit, change }: { unit: 'm' | 'ft'; s: Settings; m: Model | null; change: (s: Partial<Settings>) => void }) {
-  const num = (v: string, max: number) => (Number(v) > 0 ? Math.min(max, Number(v)) : undefined)
-  const least = s.floor === 'upper' ? 2 : 1
-  return (
-    <div className="form">
-      <label>Use<select value={s.use} onChange={(e) => change({ use: e.target.value as Use, people: undefined })}>{Object.entries(USES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
-      <label>This drawing shows<select value={s.floor} onChange={(e) => change({ floor: e.target.value as Settings['floor'], storeys: e.target.value === 'upper' ? Math.max(2, s.storeys) : s.storeys })}><option value="ground">Ground floor</option><option value="upper">An upper floor</option></select></label>
-      <label>Storeys<input type="number" min={least} max="60" value={s.storeys} onChange={(e) => change({ storeys: Math.min(200, Math.max(least, Math.round(Number(e.target.value)))) })} /></label>
-      <label>Ceiling height<span className="unit"><input key={`${unit}${unit === 'ft' ? s.height : ''}`} type="number" step="0.1" defaultValue={tidy(s.height / (unit === 'ft' ? FOOT : 1))} onBlur={(e) => { const v = Number(e.target.value) * (unit === 'ft' ? FOOT : 1); const h = Math.min(8, Math.max(2.3, v || s.height)); if (Math.abs(h - s.height) > 0.004) change({ height: h }); e.target.value = tidy(h / (unit === 'ft' ? FOOT : 1)) }} /> {unit}</span></label>
-      <label>People on this floor<input type="number" min="1" value={s.people ?? ''} placeholder={m ? `${headcount(m, s)} by code` : ''} onChange={(e) => change({ people: e.target.value ? Math.max(1, Math.round(num(e.target.value, 100000) ?? 1)) : undefined })} /></label>
-      <label>Stair step height<span className="unit"><input type="number" min="100" max="300" value={s.riser ?? ''} placeholder="unknown" onChange={(e) => change({ riser: num(e.target.value, 1000) })} /> mm</span></label>
-    </div>
   )
 }

@@ -50,14 +50,18 @@ const worse = (a: Outcome, b: Outcome) => b.lost - a.lost || (b.clear ?? 1e9) - 
 
 export const burnable = (m: Model) => { const r = m.rooms.filter((q) => q.area >= 2); return r.length ? r : m.rooms }
 
-export async function mapRisk(d: Design, size: FireSize, run: Run, onRoom?: (r: RoomRisk) => void): Promise<RiskMap> {
+/** `careful` is a room to burn as often as each fix is, so the two can be compared fairly */
+export async function mapRisk(d: Design, size: FireSize, run: Run, onRoom?: (r: RoomRisk) => void, careful?: number): Promise<RiskMap> {
   const rooms = await Promise.all(burnable(d.model).map(async ({ id, x, y }) => {
-    const r = { room: id, x, y, ...(await outcome(d, { x, y }, size, MAP_RUNS, run)) }
+    const r = { room: id, x, y, ...(await outcome(d, { x, y }, size, id === careful ? FIX_RUNS : MAP_RUNS, run)) }
     onRoom?.(r)
     return r
   }))
   return { rooms, worst: [...rooms].sort(worse)[0].room, average: rooms.reduce((s, r) => s + r.lost, 0) / rooms.length }
 }
+
+/** The name a fix has in the results, so a problem can be matched with what fixing it achieved */
+export const fixName = (f: Finding) => f.fix!.label.replace(/ here$/, '')
 
 /** Only exits, their widths, alarms and sprinklers change a burn. Signs, lights, step depth and inside door widths do not. */
 export const measurable = (p: Patch) => !!(p.addExits?.length || p.widen?.length || p.sprinklers || p.alarm)
@@ -79,25 +83,35 @@ export function analysisKey(drawn: Design, patches: Patch[], size: FireSize) {
 /** Saving can change the order of an object's fields, which must not make a result look out of date. */
 const sorted = (_: string, v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v)
 
-export async function analyse(drawn: Design, chosen: Patch[], size: FireSize, run: Run, on: { total?: (n: number) => void; room?: (r: RoomRisk) => void } = {}): Promise<Analysis> {
+/** What was measured on the building as drawn. It stays true whatever fixes are chosen, so it is burned only once. */
+export type AsDrawn = Pick<Analysis, 'before' | 'base' | 'fixes' | 'unmeasured'>
+
+export async function analyse(drawn: Design, chosen: Patch[], size: FireSize, run: Run,
+  on: { total?: (n: number) => void; room?: (r: RoomRisk) => void; before?: (m: RiskMap) => void } = {}, known?: AsDrawn): Promise<Analysis> {
   const { patches, after } = versions(drawn, chosen)
+  const done = (q: AsDrawn, map: RiskMap): Analysis => ({ key: analysisKey(drawn, patches, size), people: people(drawn.model, drawn.settings), before: q.before, after: map, base: q.base, fixes: q.fixes, unmeasured: q.unmeasured, patches })
+  if (known) {
+    on.total?.((burnable(drawn.model).length - 1) * MAP_RUNS + FIX_RUNS)
+    return done(known, await mapRisk(after, size, run, on.room, known.before.worst))
+  }
   const seen = new Set<string>(), tests: Finding[] = [], unmeasured: string[] = []
   for (const f of check(drawn.model, drawn.settings)) if (f.fix) {
     if (!measurable(f.fix.patch)) { unmeasured.push(f.title); continue }
     const same = JSON.stringify(f.fix.patch)
     if (!seen.has(same)) { seen.add(same); tests.push(f) } // several problems can share one fix
   }
-  on.total?.(burnable(drawn.model).length * MAP_RUNS * 2 + (tests.length + 1) * FIX_RUNS)
+  on.total?.(burnable(drawn.model).length * MAP_RUNS * 2 - MAP_RUNS + (tests.length + 2) * FIX_RUNS)
   const before = await mapRisk(drawn, size, run, on.room)
+  on.before?.(before)
   const at = before.rooms.find((r) => r.room === before.worst)!
   const [base, afterMap, ...results] = await Promise.all([
     outcome(drawn, at, size, FIX_RUNS, run),
-    mapRisk(after, size, run),
+    mapRisk(after, size, run, undefined, before.worst),
     ...tests.map((f) => outcome(applyPatch(drawn.model, drawn.settings, f.fix!.patch), at, size, FIX_RUNS, run)),
   ])
-  const fixes = tests.map((f, i): FixResult => ({ label: f.fix!.label.replace(/ here$/, ''), required: f.level !== 'ok', ...results[i] }))
+  const fixes = tests.map((f, i): FixResult => ({ label: fixName(f), required: f.level !== 'ok', ...results[i] }))
     .sort((a, b) => worse(b, a))
-  return { key: analysisKey(drawn, patches, size), people: people(drawn.model, drawn.settings), before, after: afterMap, base, fixes, unmeasured, patches }
+  return done({ before, base, fixes, unmeasured }, afterMap)
 }
 
 // --- Designs proposed by the AI engineer

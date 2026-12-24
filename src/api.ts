@@ -1,5 +1,6 @@
 import type { EngineerEvent } from '../server/engineer'
-import type { BurnSummary, EngineerRun, NewBurn, PlanDetail, PlanSummary, Work } from '../server/schema'
+import type { BurnSummary, EngineerRun, NewBurn, PlanDetail, PlanSummary, VerifyRequest, Work } from '../server/schema'
+import type { Verdict } from '../server/verify'
 import type { Text } from './core/labels'
 import { pack, unpack } from './core/pack'
 import type { Analysis, Design } from './core/risk'
@@ -35,6 +36,7 @@ export const api = {
   },
   deletePlan: async (id: string) => { await call(`/plans/${id}`, { method: 'DELETE' }) },
   read: async (id: string, q: { image: string; w: number; h: number }): Promise<Text[]> => (await call(`/plans/${id}/read`, json('POST', q))).json(),
+  verify: async (id: string, q: VerifyRequest): Promise<Verdict> => (await call(`/plans/${id}/verify`, json('POST', q))).json(),
   risk: async (id: string): Promise<Analysis | null> => (await call(`/plans/${id}/risk`)).json(),
   saveRisk: async (id: string, a: Analysis) => { await call(`/plans/${id}/risk`, json('PUT', a)) },
   ai: async (): Promise<{ on: boolean }> => (await call('/ai')).json(),

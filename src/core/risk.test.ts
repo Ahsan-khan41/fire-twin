@@ -3,7 +3,7 @@ import { Plan } from './fixture'
 import { buildModel } from './geometry'
 import { extractWalls, guessWallThickness } from './plan'
 import { analyse, analysisKey, better, mapRisk, measurable, propose, versions, type Run } from './risk'
-import { check } from './rules'
+import { check, fixAll, placeOf, travelMap } from './rules'
 import { simulate } from './sim'
 import type { Settings } from './types'
 
@@ -57,3 +57,34 @@ it('prefers a design that meets the code, then the one that saves more people', 
   expect(better({ problems: 0, map: none, changes: 5 }, { problems: 0, map, changes: 1 })).toBeLessThan(0)
   expect(better({ problems: 0, map, changes: 1 }, { problems: 0, map, changes: 2 })).toBeLessThan(0)
 }, 60000)
+
+it('adds the fewest exits a long building needs, and stops', () => {
+  // A 130 m corridor with one way out at its left end, and a 30 m limit
+  const p = new Plan(130, 6).outer().gapV(0, 2, 1.2), r = p.raster()
+  const m = buildModel(extractWalls(r, guessWallThickness(r)), r, p.mPerPx, 'ground')!, s = { ...settings, storeys: 1 }
+  const f = fixAll(m, s), left = check(f.model, f.settings)
+  expect(left.filter((q) => q.level === 'critical' || q.level === 'fix')).toEqual([])
+  const n = f.model.exits.filter((e) => e.added).length
+  expect(n).toBeGreaterThan(0)
+  expect(n).toBeLessThanOrEqual(2)
+  expect(f.patches.length).toBeLessThan(10)
+}, 60000)
+
+it('burns only the fixes again when the plan as drawn was already measured', async () => {
+  const d = drawn(), first = await analyse(d, [], 'fast', run)
+  let burns = 0
+  const again = await analyse(d, first.patches.slice(0, 1), 'fast', (j) => { burns++; return run(j) }, {}, first)
+  expect(burns).toBe((d.model.rooms.length - 1) * 3 + 5)
+  expect(again.before).toEqual(first.before)
+  expect(again.fixes).toEqual(first.fixes)
+  expect(again.key).not.toBe(first.key)
+}, 60000)
+
+it('points to every problem that has a place, and draws the longest walk to its exit', () => {
+  const d = drawn(), { model: m } = d, all = check(m, d.settings)
+  const f = all.find((q) => q.id === 'travel')!, p = placeOf(f, m)!, end = p.route!.at(-1)!, g = m.grid
+  expect(p.at).toEqual([{ x: f.at!.x, y: f.at!.y }])
+  expect(p.route!.length).toBeGreaterThan(5)
+  expect(travelMap(m)[Math.floor(end.y / g.cell) * g.w + Math.floor(end.x / g.cell)]).toBe(0)
+  for (const q of all) if (q.level === 'critical' || q.level === 'fix') expect(placeOf(q, m)?.at.length, q.id).toBeGreaterThan(0)
+})
