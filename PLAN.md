@@ -29,6 +29,8 @@ Settings, all optional: `MONGODB_URI` (default `mongodb://127.0.0.1:27017`), `MO
 
 The 3D view can be moved, turned, zoomed and reset at any time, also while rooms are burning; before and after move together. Every problem that has a place has "Show me where", and the longest walk is drawn as a line to its exit. The app says "AI", never a product name.
 
+While a fire plays, each design lists what it has against fire, and greys out what it lacks. When the alarm or the sprinklers go off, their entry lights up with the time, a marker on the model shows where, and the sound plays: three beeps and a pause for the alarm, hissing water for sprinklers. It can be muted. Only the alarm, sprinklers and exits change how a fire goes; extinguishers, signs and lights are shown but have no effect on it.
+
 It asks one question, and only when no size can be read on the drawing: how wide is this building? What it had to assume (use, storeys, people, ceiling, fire type) is listed on the result and can be changed there. Drawing tools (exits, scale, walls, stairs, outdoors, room names) are behind "Something wrong? Correct it".
 
 With AI on, Claude also reads the drawing and double-checks the exits and stairs. It may take out a false exit by itself, because that can only make the building look worse. Anything that would make the building look safer waits for a person to say yes.
@@ -105,9 +107,9 @@ Anything a plan cannot show, such as step height or wall fire rating, is marked 
 - **Smoke:** a two-zone model, with a hot layer above clear air in each room and flow through doorways. Room filling is tested against the NFPA 92 correlation.
 - **People:** each walks the cheapest route to an exit, slows in crowds and smoke, queues at doors and changes route when smoke blocks the way.
 - **Warning:** with an alarm or an opened sprinkler, people start leaving 15 to 65 seconds later. Without one, they wait until they notice smoke, or 3.5 minutes.
-- **Repeats:** each burn runs five times with different people, and results are shown as ranges.
+- **Repeats:** each burn runs several times with people in different places. Every number is the worst of those runs, and the fire shown is that same run, so the picture and the number always agree.
 
-**Limits.** This is a simplified model for comparing designs. It does not predict a real fire and has not been validated by a fire engineer. Reaction times, smoke yields and the overcome threshold are assumptions in `src/core/sim.ts`. Extinguishers, signs, emergency lights and the width of inside doors do not affect how people move in the burn. The risk map starts one fire per room and averages 3 burns; each fix is averaged over 5.
+**Limits.** This is a simplified model for comparing designs. It does not predict a real fire and has not been validated by a fire engineer. Reaction times, smoke yields and the overcome threshold are assumptions in `src/core/sim.ts`. Extinguishers, signs, emergency lights and the width of inside doors do not affect how people move in the burn. The risk map starts one fire per room and burns it 3 times; the deadliest fire and each fix are burned 5 times.
 
 ## Sample plans
 

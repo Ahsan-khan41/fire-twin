@@ -2,18 +2,20 @@
 // Runs the same way in the browser and on the server: the caller supplies `run`, usually a pool of workers.
 import { cx, cy, doorAt, wallSites } from './geometry'
 import { applyPatch, check, fixAll, isPrivate, people } from './rules'
-import type { FireSize, SimInput, Summary } from './sim'
+import { worstRun, type FireSize, type SimInput, type Summary } from './sim'
 import type { Finding, Model, Patch, Settings } from './types'
 
 export interface Design { model: Model; settings: Settings }
 export type Run = (job: Omit<SimInput, 'record'>) => Promise<Summary>
 
-/** Result of a fire in one place, averaged over runs with different people */
+/** The worst of several runs of a fire in one place, each with different people */
 export interface Outcome {
   /** People who did not get out: overcome by smoke, or still inside after 8 minutes */
   lost: number
-  /** Seconds until the last person was out, or null if that did not happen in every run */
+  /** Seconds until the last person was out in the slowest run, or null if that did not happen in every run */
   clear: number | null
+  /** The run these figures come from, so that same run can be shown */
+  seed?: number
 }
 export interface RoomRisk extends Outcome { room: number; x: number; y: number }
 export interface RiskMap { rooms: RoomRisk[]; worst: number; average: number }
@@ -34,14 +36,18 @@ export interface Analysis {
 }
 
 const MAP_RUNS = 3, FIX_RUNS = 5
+/** Raised when the figures change meaning, so results saved earlier are measured again */
+const MEASURE = 'worst-run'
 
 async function outcome(d: Design, fire: { x: number; y: number }, size: FireSize, runs: number, run: Run): Promise<Outcome> {
   const n = people(d.model, d.settings)
   // The same seeds everywhere, so two designs are compared with the same people in the same places.
   const all = await Promise.all(Array.from({ length: runs }, (_, k) => run({ ...d, people: n, fire, size, seed: k + 1 })))
+  const w = worstRun(all)
   return {
-    lost: all.reduce((s, r) => s + r.people - r.out, 0) / runs,
-    clear: all.every((r) => r.clear !== null) ? all.reduce((s, r) => s + r.clear!, 0) / runs : null,
+    lost: all[w].people - all[w].out,
+    clear: all.every((r) => r.clear !== null) ? Math.max(...all.map((r) => r.clear!)) : null,
+    seed: w + 1,
   }
 }
 
@@ -77,7 +83,7 @@ export function analysisKey(drawn: Design, patches: Patch[], size: FireSize) {
   let h = 2166136261
   const add = (v: number) => { h = Math.imul(h ^ v, 16777619) }
   for (const a of [g.wall, g.inside]) for (let i = 0; i < a.length; i++) add(a[i])
-  for (const c of JSON.stringify([g.cell, g.mPerPx, drawn.settings, drawn.model.exits, size, patches], sorted)) add(c.charCodeAt(0))
+  for (const c of JSON.stringify([g.cell, g.mPerPx, drawn.settings, drawn.model.exits, size, patches, MEASURE], sorted)) add(c.charCodeAt(0))
   return (h >>> 0).toString(16)
 }
 /** Saving can change the order of an object's fields, which must not make a result look out of date. */

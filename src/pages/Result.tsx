@@ -160,14 +160,14 @@ function Result({ plan, drawing, walls, work, note, drawn: made, update, redraw,
     if (n >= 0.5) return `Fixing it alone saves ${whole(n)} ${whole(n) === 1 ? 'person' : 'people'}`
     if (r?.clear && base?.clear && base.clear - r.clear >= 5) return `Fixing it gets everyone out ${clock(base.clear - r.clear)} sooner`
     if (!f.fix) return 'Cannot be fixed for you. Open it to see why'
-    return measurable(f.fix.patch) && running && !known ? 'Required by the code. Testing the fix…' : 'Required by the code'
+    return measurable(f.fix.patch) && running && !known ? 'The safety code asks for this. Testing the fix…' : 'The safety code asks for this'
   }
   const list = [...problems].sort((p, q) => saves(q) - saves(p) || Number(q.level === 'critical') - Number(p.level === 'critical'))
   // Once the fixes get everyone out there is nothing left for an extra to improve.
   const extras = fixed && !(a && worst(a.after).lost) ? [] : findings.filter((f) => f.level === 'ok' && f.fix && saves(f) >= 0.5)
 
   // --- What is on the stage
-  const [picked, setPicked] = useState<{ view: View; fire?: At & { name: string } } | null>(null)
+  const [picked, setPicked] = useState<{ view: View; fire?: At & { name: string; room?: number } } | null>(null)
   const [marked, setMarked] = useState<{ id: string; place: Place } | null>(null)
   const [attempt, setAttempt] = useState<Attempt | null>(null)
   useEffect(() => { setPicked(null); setMarked(null); setAttempt(null) }, [key, fixed])
@@ -177,10 +177,14 @@ function Result({ plan, drawing, walls, work, note, drawn: made, update, redraw,
   const point = (id: string, place: Place) => { setMarked({ id, place }); setPicked({ view: 'model' }) }
   const show = (v: View) => { setMarked(null); setPicked({ view: v }) }
   const fire = picked?.fire ?? deadliest
+  // Each side plays the very run its number comes from, so the picture and the number always agree.
+  const place = picked?.fire ? picked.fire.room : deadliest?.room
+  const seed = before?.rooms.find((r) => r.room === place)?.seed, later = a?.after.rooms.find((r) => r.room === place)
+  const seedAfter = later?.lost ? later.seed : seed
   const takes = useMemo(() => {
-    const one = { title: fixed ? 'Before' : 'As drawn', design: drawn }
-    return fixed ? [one, { title: 'After', design: now.after }] : [one]
-  }, [drawn, now, fixed])
+    const one = { title: fixed ? 'Before' : 'As drawn', design: drawn, seed }
+    return fixed ? [one, { title: 'After', design: now.after, seed: seedAfter }] : [one]
+  }, [drawn, now, fixed, seed, seedAfter])
   const [spot, setSpot] = useState<At | null>(null)
   useEffect(() => setSpot(null), [key])
 
@@ -227,11 +231,11 @@ function Result({ plan, drawing, walls, work, note, drawn: made, update, redraw,
         {deadliest && fixed && a && base && <div className="result"><dl>
           <div><dt>Before</dt><dd className={base.lost ? 'bad' : 'good'}>{amount(base.lost)}</dd></div>
           <div><dt>After</dt><dd className={same(a).lost ? 'bad' : 'good'}>{amount(same(a).lost)}</dd></div>
-        </dl><p className="hint">People not getting out, for the same fire in {name(deadliest)}.</p></div>}
+        </dl><p className="hint">People who do not get out when the fire starts in {name(deadliest)}.</p></div>}
         {deadliest && <CrowdNote people={headcount(model, settings)} />}
         {error && <p className="error" role="alert">{error}{deadliest && !a && !running && <> <button className="link" onClick={() => setTries(tries + 1)}>Try again</button></>}</p>}
         {note && <p className="hint" role="alert">{note}</p>}
-        <Doubts work={work} model={model} redraw={redraw} onShow={(id, at) => point(id, { at: [at] })} />
+        <Doubts drawing={drawing} work={work} model={model} redraw={redraw} onShow={(id, at) => point(id, { at: [at] })} />
         {deadliest && <>
           {running && <div className="progress" role="status"><progress max={running.total} value={running.done} /><span>{fixed ? 'Burning the fixed design' : 'Testing each fix'}: {running.done} of {running.total} burns</span></div>}
           {list.some((f) => f.fix) && <button className="burn big" onClick={fixAll}>{fixed ? 'Fix the rest and burn again' : 'Fix everything and burn again'}</button>}
@@ -249,17 +253,17 @@ function Result({ plan, drawing, walls, work, note, drawn: made, update, redraw,
               <thead><tr><th>Fire starts in</th><th>{fixed ? 'Before' : 'Not out'}</th>{fixed && a && <th>After</th>}</tr></thead>
               <tbody>{[...before!.rooms].sort((p, q) => q.lost - p.lost).map((r) => {
                 const later = fixed && a?.after.rooms.find((q) => q.room === r.room)
-                return <tr key={r.room} onClick={() => { setMarked(null); setPicked({ view: 'fire', fire: { x: r.x, y: r.y, name: name(r) } }) }}>
+                return <tr key={r.room} onClick={() => { setMarked(null); setPicked({ view: 'fire', fire: { x: r.x, y: r.y, name: name(r), room: r.room } }) }}>
                   <td><button className="link" title="Watch this fire">{name(r)}</button></td><td className={r.lost ? 'bad' : 'good'}>{amount(r.lost)}</td>{later && <td className={later.lost ? 'bad' : 'good'}>{amount(later.lost)}</td>}</tr>
               })}</tbody>
             </table>
             <p className="hint">People not getting out. Click a room to watch that fire.</p>
           </More>
-          {(['unknown', 'ok'] as const).map((l) => { const items = findings.filter((f) => f.level === l && !extras.includes(f)); return items.length > 0 && <More key={l} title={l === 'ok' ? 'Already fine' : 'A plan cannot show this. Check it yourself'} count={items.length}><Findings items={items} model={current.model} onShow={point} open={marked?.id} /></More> })}
+          {(['unknown', 'ok'] as const).map((l) => { const items = findings.filter((f) => f.level === l && !extras.includes(f)); return items.length > 0 && <More key={l} title={l === 'ok' ? 'Already fine' : 'Check these yourself, a drawing cannot show them'} count={items.length}><Findings items={items} model={current.model} onShow={point} open={marked?.id} /></More> })}
           {!!burns?.length && <More title="Past burns" count={burns.length}><BurnTable burns={burns} /></More>}
           {known && !running && <Engineer drawn={drawn} runKey={drawnKey} size={size} before={known.before} shown={view === 'ai' ? attempt : null}
             inUse={(q) => fixed && keyOf(q) === key} onShow={(q) => { setAttempt(q); show('ai') }} onUse={useAttempt} />}
-          <p className="hint">Averages of 3 burns for each room and 5 for each fix. This compares designs. It does not predict a real fire. Checked against the Building Code of Pakistan, Fire Safety Provisions 2016, for new buildings. A licensed fire engineer must confirm the design.</p>
+          <p className="hint">Each room is burned 3 times and each fix 5 times, with people in different places. Every number is the worst of those, to be on the safe side. This compares designs. It does not predict a real fire. Checked against the Building Code of Pakistan, Fire Safety Provisions 2016, for new buildings. A licensed fire engineer must confirm the design.</p>
         </>}
       </aside>
     </main>
@@ -272,16 +276,16 @@ const same = (a: Analysis) => a.after.rooms.find((r) => r.room === a.before.wors
 const More = ({ title, count, children }: { title: string; count: number; children: React.ReactNode }) => <details><summary className="group"><span>{title} <em>{count}</em></span></summary>{children}</details>
 
 function Verdict({ before, after, fixed, problems, crowd, all, name }: { before: RiskMap; after: RiskMap | null; fixed: boolean; problems: number; crowd: number; all: number; name: (r: RoomRisk) => string }) {
-  if (fixed && !after) return <div className="verdict"><h1>Burning the fixed design</h1><p>The same fires, with the same people, in every room again.</p></div>
-  const w = worst(after ?? before), n = whole(w.lost), left = `${problems} ${problems === 1 ? 'thing does' : 'things do'} not meet the code`
-  return n ? <div className="verdict bad"><h1>{fixed ? 'Still not safe' : 'Not safe yet'}: {n} of {crowd} people may not get out</h1><p>The worst place for a fire is <b>{name(w)}</b>.{!!problems && ` ${left}.`}</p></div>
+  if (fixed && !after) return <div className="verdict"><h1>Burning the fixed design</h1><p>The same fires, in every room again.</p></div>
+  const w = worst(after ?? before), n = whole(w.lost), left = `${problems} ${problems === 1 ? 'thing does' : 'things do'} not meet the safety code`
+  return n ? <div className="verdict bad"><h1>{fixed ? 'Still not safe' : 'Not safe yet'}: {n} of {crowd} people may not get out</h1><p>This happens if the fire starts in <b>{name(w)}</b>, the worst place for it.{!!problems && ` ${left}.`}</p></div>
     // Never "everyone" when only part of the crowd could be followed
     : problems || all > crowd ? <div className="verdict warn"><h1>{all > crowd ? `All ${crowd} people we could simulate got out` : 'Everyone gets out'}{problems ? `, but ${left}` : ''}</h1><p>We burned every room, and nobody was left behind.</p></div>
       : <div className="verdict good"><h1>Everyone gets out, and nothing is left to fix</h1><p>We burned every room{fixed ? ' again, with the fixes' : ''}, and nobody was left behind.</p></div>
 }
 
 /** The few things only a person can settle, each with its answer beside it */
-function Doubts({ work, model, redraw, onShow }: { work: Ctx['work']; model: Model; redraw: Ctx['redraw']; onShow: (id: string, at: At) => void }) {
+function Doubts({ work, model, drawing, redraw, onShow }: { drawing: Ctx['drawing']; work: Ctx['work']; model: Model; redraw: Ctx['redraw']; onShow: (id: string, at: At) => void }) {
   const { setup, settings } = work, { checked } = setup, g = model.grid
   // Doors three times too wide mean feet were taken for metres.
   const inside = model.doors, widths = (inside.length > 2 ? inside : [...inside, ...model.exits.filter((e) => e.kind === 'door')]).map((d) => d.width).sort((a, b) => a - b)
@@ -295,9 +299,31 @@ function Doubts({ work, model, redraw, onShow }: { work: Ctx['work']; model: Mod
     <>
       {setup.unit !== 'ft' && door > 1.9 && door * FOOT > 0.5 && <div className="ask"><span>The doors come out {door.toFixed(1)} m wide, about three times too big. Is this drawing in feet?</span>
         <button onClick={() => redraw({ setup: { ...setup, unit: 'ft', metres: setup.metres! * FOOT, checked: undefined }, settings: settings.height > 6 ? { ...settings, height: Math.max(2.3, settings.height * FOOT) } : settings })}>Yes, it is in feet</button></div>}
-      {checked?.asks.map((q, i) => <div key={i} className="ask"><span>{q.id ? <>Can people leave through this {q.kind === 'stair' ? 'stair' : 'door'}? The AI says: “{q.why}”</> : <>The AI sees {q.kind === 'stair' ? 'a stair' : 'an exit'} here that was not found: “{q.why}” If that is right, add it with Correct it, at the top.</>}</span>
-        <div className="row"><button className="link" onClick={() => onShow(`ask${i}`, at(q))}>Show me</button>{q.id ? <><button onClick={() => answer(i, true)}>Yes</button><button onClick={() => answer(i, false)}>No</button></> : <button onClick={() => answer(i)}>Ignore</button>}</div></div>)}
-      {!!checked?.removed.length && <p className="hint">The AI double-checked the exits and took out {checked.removed.length} that {checked.removed.length === 1 ? 'is not a way out' : 'are not ways out'}: {checked.removed.map((r) => r.why.replace(/\.$/, '')).join('; ')}.</p>}
+      {checked?.asks.map((q, i) => {
+        const stair = q.kind === 'stair'
+        return (
+          <div key={`${q.id}${q.x}${q.y}`} className="ask">
+            <div className="what"><Crop from={drawing} at={q} size={7 / g.mPerPx} />
+              <span>{q.id ? <><b>{stair ? 'Can people use this stair to get out?' : 'Can people walk out through here?'}</b>{stair ? 'We found a stair here, but the drawing does not make clear where it leads.' : 'There is a gap in the outside wall. It could be a door, or just a window.'}</>
+                : <><b>Is there {stair ? 'a stair' : 'an exit'} here?</b>The AI thinks so, but we did not find one. If there is, press “Correct it” at the top and add it.</>}</span></div>
+            <div className="row"><button className="link" onClick={() => onShow(`ask${i}`, at(q))}>Show me where</button>{q.id ? <><button onClick={() => answer(i, true)}>Yes</button><button onClick={() => answer(i, false)}>No</button></> : <button onClick={() => answer(i)}>No, hide this</button>}</div>
+          </div>
+        )
+      })}
+      {!!checked?.removed.length && <p className="hint">The AI double-checked the exits. It stopped counting {checked.removed.map((r) => r.id).join(', ')}, because people cannot get out that way. If that is wrong, press “Correct it” at the top.</p>}
     </>
   )
+}
+
+/** The bit of the uploaded drawing a question is about, with the spot ringed */
+function Crop({ from, at, size }: { from: Ctx['drawing']; at: At; size: number }) {
+  const ref = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    const c = ref.current!, q = c.getContext('2d')!, k = c.width / size
+    q.fillStyle = '#fff'; q.fillRect(0, 0, c.width, c.height)
+    q.drawImage(from.canvas, at.x - size / 2, at.y - size / 2, size, size, 0, 0, c.width, c.height)
+    q.strokeStyle = '#e5190b'; q.lineWidth = 5
+    q.beginPath(); q.arc(c.width / 2, c.height / 2, Math.min(c.width * 0.4, (size * k) / 5), 0, 7); q.stroke()
+  }, [from, at, size])
+  return <canvas ref={ref} className="crop" width={192} height={192} role="img" aria-label="This spot on your drawing" />
 }

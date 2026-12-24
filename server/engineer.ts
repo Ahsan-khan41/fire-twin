@@ -39,6 +39,7 @@ Goal: a design that meets the code and in which as few people as possible fail t
 How to work:
 - Use test_design to try one design at a time. You have ${ATTEMPTS} tests, and a rejected request does not use one up.
 - Each test starts again from the building as drawn, so list every change you want, not only the new one.
+- Each fire is burned three times with people in different places. not_out is the worst of them, and average_not_out is the average of that over all rooms.
 - Read the result before choosing the next test. Try a different idea when one does not help. Also test whether a cheaper design does as well.
 - Exit positions are in metres, x to the right and y down, in the frame marked on the image. A new exit is placed on the nearest outside wall within 6 m. Put exits on corridors and lobbies, not private rooms, and far from the other exits.
 - On an upper floor a new exit is an outside stair.

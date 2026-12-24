@@ -9,6 +9,7 @@ import { usePlan } from '../PlanLayout'
 import { clock } from '../parts'
 import { Pool } from '../pool'
 import { Symbol, SYMBOLS, type SymbolType } from '../icons'
+import { useSound } from '../sound'
 import { Viewer } from '../Viewer'
 
 const STEPS = ['#cfe6d6', '#f3e3a1', '#f2b56b', '#e27a45', '#c9372c']
@@ -83,9 +84,10 @@ export function MapView({ design, rooms, top, focus }: { design: Design; rooms: 
   )
 }
 
-interface Take { title: string; design: Design }
+/** `seed` is the run whose figures are on the page. Without it, the worst of several runs is shown. */
+interface Take { title: string; design: Design; seed?: number }
 
-/** Burns the same fire, with the same people, in each design and plays them on one clock. */
+/** Burns the same fire in each design and plays them on one clock. */
 export function FireView({ takes, fire, size }: { takes: Take[]; fire: { x: number; y: number }; size: FireSize }) {
   const [results, setResults] = useState<Result[] | null>(null)
   const [failed, setFailed] = useState(false)
@@ -93,7 +95,7 @@ export function FireView({ takes, fire, size }: { takes: Take[]; fire: { x: numb
   useEffect(() => {
     const pool = new Pool(takes.length)
     setResults(null); setFailed(false)
-    Promise.all(takes.map(({ design: d }) => pool.burn({ ...d, people: headcount(d.model, d.settings), fire: { x, y }, size }, 0)))
+    Promise.all(takes.map(({ design: d, seed }) => pool.burn({ ...d, people: headcount(d.model, d.settings), fire: { x, y }, size }, seed)))
       .then((b) => setResults(b.map((q) => q.result)), () => setFailed(true))
       .finally(() => pool.close())
     return () => pool.close()
@@ -112,13 +114,14 @@ function Playback({ takes, results }: { takes: Take[]; results: Result[] }) {
   // A wide building gets more room with the two one above the other.
   const [stacked, setStacked] = useState(false)
   const clip = useClip(end, (t) => viewers.current.forEach((v) => v.setTime(t)))
+  const sound = useSound(clip.t, clip.playing, results.map((r) => r.summary))
   useLayoutEffect(() => {
     const r = takes[0].design.model.rooms, X = r.map((q) => q.x), Y = r.map((q) => q.y)
     const w = Math.max(...X) - Math.min(...X) + 5, d = (Math.max(...Y) - Math.min(...Y) + 5) * 0.85
     const choose = () => {
       const { clientWidth: W, clientHeight: V } = box.current!
       // Under 640 the counts no longer fit side by side.
-      setStacked(takes.length === 2 && (W < 640 || Math.min(W / w, (V - 280) / 2 / d) > Math.min(W / 2 / w, (V - 208) / d)))
+      setStacked(takes.length === 2 && (W < 640 || Math.min(W / w, (V - 360) / 2 / d) > Math.min(W / 2 / w, (V - 248) / d)))
     }
     choose()
     const seen = new ResizeObserver(choose)
@@ -127,9 +130,9 @@ function Playback({ takes, results }: { takes: Take[]; results: Result[] }) {
   }, [takes])
   useEffect(() => {
     const made = takes.map((q, i) => {
-      const v = new Viewer(hosts.current[i]!)
-      if (takes.length === 2) v.margin = stacked ? (i ? { top: 60, bottom: 92 } : { top: 116, bottom: 12 }) : { top: 116, bottom: 92 }
-      v.setScene({ ...q.design, walls, imgW: drawing.raster.w, imgH: drawing.raster.h })
+      const v = new Viewer(hosts.current[i]!), roomy = box.current!.clientWidth >= 640
+      if (takes.length === 2) v.margin = stacked ? (i ? { top: roomy ? 100 : 60, bottom: 92 } : { top: roomy ? 156 : 116, bottom: 12 }) : { top: 156, bottom: 92 }
+      v.setScene({ ...q.design, walls, imgW: drawing.raster.w, imgH: drawing.raster.h, badges: true })
       v.setResult(results[i])
       return v
     })
@@ -145,21 +148,37 @@ function Playback({ takes, results }: { takes: Take[]; results: Result[] }) {
           return (
             <div key={i}>
               <div className="view" ref={(el) => { hosts.current[i] = el }} />
-              <div className="hud">
+              <div className="panel"><div className="hud">
                 <b>{q.title}</b>
                 <ul className="tally">
-                  <li className="out"><b>{c[2]}</b> out</li>
+                  <li className="out"><b>{c[2]}</b> got out</li>
                   <li className="in"><b>{c[0] + c[1]}</b> still inside</li>
-                  <li className="down"><b>{c[3]}</b> overcome</li>
+                  <li className="down"><b>{c[3]}</b> collapsed</li>
                 </ul>
               </div>
+              <Gear design={q.design} result={results[i]} t={clip.t} onFind={(kind) => { const v = viewers.current[i], at = v?.source(kind); if (at) v.look([at]) }} /></div>
             </div>
           )
         })}
       </div>
       <Moves viewers={() => viewers.current} />
-      <div className="dock"><span className="clock">{clock(clip.t)}</span><ClipControls clip={clip} /></div>
+      <div className="dock"><span className="clock">{clock(clip.t)}</span><ClipControls clip={clip} />{sound}</div>
     </>
+  )
+}
+
+/** What one design has against fire. The alarm and sprinklers light up when they go off, and a click shows where. */
+function Gear({ design: { model, settings }, result: { summary }, t, onFind }: { design: Design; result: Result; t: number; onFind: (kind: 'alarm' | 'sprinkler') => void }) {
+  const on = (at: number | null) => at !== null && t >= at
+  const chip = (kind: 'alarm' | 'sprinkler', has: boolean, at: number | null, [none, ready, going]: string[]) => (
+    <button className={on(at) ? `going ${kind}` : has ? '' : 'none'} disabled={!on(at)} aria-label={on(at) ? `${going} since ${clock(at!)}. Show me where` : undefined} onClick={() => onFind(kind)}>
+      <Symbol type={kind === 'alarm' ? 'callpoint' : 'sprinkler'} size={22} />{on(at) ? <>{going} <em>{clock(at!)}</em></> : has ? ready : none}</button>)
+  return (
+    <div className="gear">
+      {chip('alarm', settings.alarm || settings.sprinklers, summary.detected, ['No alarm', 'Alarm ready', 'Alarm ringing'])}
+      {chip('sprinkler', settings.sprinklers, summary.sprinkler, ['No sprinklers', 'Sprinklers ready', 'Sprinklers on'])}
+      {(['extinguisher', 'sign', 'light'] as const).map((k) => { const n = model.equipment.filter((e) => e.type === k).length, l = `${n || 'No'} ${SYMBOLS[k].name[n === 1 ? 0 : 1].toLowerCase()}`; return <span key={k} className={n ? '' : 'none'} title={l} aria-label={l}><Symbol type={k} size={22} />{n}</span> })}
+    </div>
   )
 }
 
@@ -174,7 +193,7 @@ export function ModelView({ design, marker, spot, onSpot, onBurn }: { design: De
   const viewer = useRef<Viewer | null>(null)
   const [shown, setShown] = useState<SymbolType | null>(null)
   useEffect(() => { const v = new Viewer(host.current!); viewer.current = v; return () => v.dispose() }, [])
-  useEffect(() => { viewer.current!.setScene({ ...design, walls, imgW: drawing.raster.w, imgH: drawing.raster.h, cutaway: true, badges: true }) }, [design, walls, drawing])
+  useEffect(() => { viewer.current!.setScene({ ...design, walls, imgW: drawing.raster.w, imgH: drawing.raster.h, cutaway: true, badges: true, list: true }) }, [design, walls, drawing])
   useEffect(() => { setShown(null) }, [marker])
   useEffect(() => {
     const v = viewer.current!, at = shown ? onPlan(model, shown) : marker?.at ?? []

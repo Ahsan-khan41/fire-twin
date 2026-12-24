@@ -4,7 +4,7 @@ import { buildModel } from './geometry'
 import { extractWalls, guessWallThickness } from './plan'
 import { analyse, analysisKey, better, mapRisk, measurable, propose, versions, type Run } from './risk'
 import { check, fixAll, placeOf, travelMap } from './rules'
-import { simulate } from './sim'
+import { burn, simulate } from './sim'
 import type { Settings } from './types'
 
 const settings: Settings = { use: 'office', storeys: 3, floor: 'ground', height: 3, sprinklers: false, alarm: false, people: 40 }
@@ -88,3 +88,12 @@ it('points to every problem that has a place, and draws the longest walk to its 
   expect(travelMap(m)[Math.floor(end.y / g.cell) * g.w + Math.floor(end.x / g.cell)]).toBe(0)
   for (const q of all) if (q.level === 'critical' || q.level === 'fix') expect(placeOf(q, m)?.at.length, q.id).toBeGreaterThan(0)
 })
+
+it('shows the very run its number comes from', async () => {
+  const d = drawn(), map = await mapRisk(d, 'fast', run), r = map.rooms.find((q) => q.room === map.worst)!, job = { ...d, people: 40, fire: { x: r.x, y: r.y }, size: 'fast' as const }
+  const shown = simulate({ ...job, seed: r.seed!, record: true }), last = shown.state.slice((shown.frames - 1) * shown.nPeople)
+  expect(r.lost).toBeGreaterThan(0)
+  expect(last.filter((s) => s !== 2)).toHaveLength(r.lost)
+  const b = burn(job, 2)
+  expect(b.result.summary.people - b.result.summary.out).toBe(Math.max(...b.runs.map((q) => q.people - q.out)))
+}, 60000)

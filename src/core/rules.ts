@@ -237,7 +237,7 @@ export function check(m: Model, s: Settings): Finding[] {
     out.push({
       id: 'count', level: 'critical', clause: exits.length < 2 ? '10.11.2' : '10.11.3',
       title: `${exits.length ? `Only ${plural(exits.length, noun)}` : `No ${noun}s`}; ${required} needed`,
-      detail: `${plural(load, 'person', 'people')} on this floor need at least ${required} separate ways out.`,
+      detail: `${plural(load, 'person', 'people')} on this floor need at least ${required} separate ways out, in case fire blocks one.`,
       at: e ?? undefined,
       fix: e ? { label: s.floor === 'upper' ? 'Add an outside stair here' : 'Add an exit here', patch: { addExits: [e] } } : undefined,
     })
@@ -253,11 +253,11 @@ export function check(m: Model, s: Settings): Finding[] {
       const widen = exits.map((e) => ({ id: e.id, width: Math.ceil(share * perPerson(e) * 10) / 10 })).filter((w) => w.width > exits.find((e) => e.id === w.id)!.width)
       out.push({
         id: 'capacity', level: 'critical', clause: short ? '10.10.4.1' : '10.10.3',
-        title: short ? `Exits too narrow for ${load} people` : 'Losing one exit leaves too little width',
-        detail: short ? `Together they can take ${total}.` : `If the largest is blocked, the rest can take ${left}. At least ${Math.ceil(load / 2)} are needed.`,
+        title: short ? `Exits too narrow for ${load} people` : 'Not enough room to get out if one exit is blocked',
+        detail: short ? `Together the exits have room for only ${total}.` : `If fire blocks the biggest exit, the others have room for ${left} people. They need room for at least ${Math.ceil(load / 2)}.`,
         fix: widen.length ? { label: `Widen ${widen.map((w) => `${w.id} to ${mm(w.width)}`).join(', ')}`, patch: { widen } } : undefined,
       })
-    } else out.push({ id: 'capacity', level: 'ok', clause: '10.10.4.1', title: `Exits can take ${total} people`, detail: `${load} expected. With the largest blocked, ${left} can still get out.` })
+    } else out.push({ id: 'capacity', level: 'ok', clause: '10.10.4.1', title: `The exits have room for ${total} people`, detail: `${load} people are expected. If the biggest exit is blocked, the others still have room for ${left}.` })
   }
 
   // --- Walking distance
@@ -268,8 +268,8 @@ export function check(m: Model, s: Settings): Finding[] {
     const far = farthest(m, d.map((v) => (v === Infinity ? 0 : v)))
     const limit = travelLimit(s)
     if (cutOff > 2) out.push({
-      id: 'cutoff', level: 'unknown', clause: '10.12.1.1', title: `${Math.round(cutOff)} m² has no route to an exit`,
-      detail: 'A doorway may be missing from the drawing, or was read as a wall. Erase the wall there to open it.',
+      id: 'cutoff', level: 'unknown', clause: '10.12.1.1', title: `${Math.round(cutOff)} m² with no way to an exit`,
+      detail: 'We found no way out of this area. The drawing may be missing a doorway, or we took one for a wall. If so, press Correct it at the top and erase the wall there.',
       at: (() => { const i = d.findIndex((v, k) => g.inside[k] === 1 && v === Infinity); return { x: cx(g, i), y: cy(g, i) } })(),
     })
     const at = { x: cx(g, far.at), y: cy(g, far.at) }
@@ -283,13 +283,13 @@ export function check(m: Model, s: Settings): Finding[] {
       const adds = [spray && 'sprinklers', extra.length && (extra.length === 1 ? one : `${extra.length} ${many}`)].filter(Boolean).join(' and ')
       out.push({
         id: 'travel', level: 'critical', clause: 'Table 10.11.1', title: `${far.max.toFixed(0)} m walk to the nearest ${noun}`,
-        detail: [`The limit is ${limit} m${s.sprinklers ? ' with sprinklers' : ''}. The red ring marks the worst spot, and the red line is the walk from there.`,
-          spray && `Sprinklers raise it to ${travelLimit({ ...s, sprinklers: true })} m, so fewer new ${many} are needed.`,
-          left > 2 && `About ${Math.round(left).toLocaleString('en')} m² is too deep inside for any ${noun} on an outside wall. An architect has to place an enclosed ${s.floor === 'upper' ? 'stair' : 'exit passage'} there.`,
-          names.length && `A new ${noun} is reached through ${names.join(', ')}, so ${names.length === 1 ? 'that room' : 'those rooms'} must never be locked, or the corridor must be extended.`].filter(Boolean).join(' '), at,
+        detail: [`Nobody should be more than ${limit} m from ${s.floor === 'upper' ? 'a stair' : 'an exit'}${s.sprinklers ? ' in a building with sprinklers' : ''}. The red ring is the farthest spot, and the red line is the walk from there.`,
+          spray && `With sprinklers the limit is ${travelLimit({ ...s, sprinklers: true })} m, so you need fewer new ${many}.`,
+          left > 2 && `About ${Math.round(left).toLocaleString('en')} m² is in the middle of the building, too far from the outside walls for a new ${noun} to help. An architect has to plan a protected ${s.floor === 'upper' ? 'stair' : 'passage to the outside'} there.`,
+          names.length && `People would walk through ${names.join(', ')} to reach a new ${noun}, so ${names.length === 1 ? 'that room' : 'those rooms'} must never be locked.`].filter(Boolean).join(' '), at,
         fix: adds ? { label: `Add ${adds}`, patch: { ...(spray && sprinklerPatch()), ...(extra.length && { addExits: extra }) } } : undefined,
       })
-    } else out.push({ id: 'travel', level: 'ok', clause: 'Table 10.11.1', title: `Longest walk to an exit is ${far.max.toFixed(0)} m`, detail: `The limit is ${limit} m.`, at })
+    } else out.push({ id: 'travel', level: 'ok', clause: 'Table 10.11.1', title: `Longest walk to an exit is ${far.max.toFixed(0)} m`, detail: `Up to ${limit} m is allowed.`, at })
   }
 
   // --- Exits far enough apart
@@ -301,7 +301,7 @@ export function check(m: Model, s: Settings): Finding[] {
       const e = suggestExit(m, s, width)
       out.push({
         id: 'apart', level: 'fix', clause: s.sprinklers ? '10.12.4.3' : '10.12.4.2', title: `Exits are only ${apart.toFixed(0)} m apart`,
-        detail: `Two must be at least ${need.toFixed(0)} m apart, so one fire cannot block both.`,
+        detail: `Two of them must be at least ${need.toFixed(0)} m apart, so one fire cannot block both.`,
         fix: e ? { label: `Add ${s.floor === 'upper' ? 'a stair' : 'an exit'} on the far side`, patch: { addExits: [e] } } : undefined,
       })
     } else out.push({ id: 'apart', level: 'ok', clause: '10.12.4.2', title: `Exits are ${apart.toFixed(0)} m apart`, detail: `At least ${need.toFixed(0)} m is needed.` })
@@ -318,20 +318,20 @@ export function check(m: Model, s: Settings): Finding[] {
     if (st.risers && st.risers > 15) issues.push(`about ${st.risers} steps in one flight, limit 15`)
     out.push(issues.length
       ? {
-          id: `stair-${st.id}`, level: st.width < minStair - slack ? 'critical' : 'fix', clause: '10.16.5 to 10.16.8', title: `Stair ${st.id} is not to code`,
-          detail: `${cap(issues.join('; '))}.`, at: st, fix: patch.widen || patch.tread || patch.riser ? { label: `Correct stair ${st.id}`, patch } : undefined,
+          id: `stair-${st.id}`, level: st.width < minStair - slack ? 'critical' : 'fix', clause: '10.16.5 to 10.16.8', title: `Stair ${st.id} is not safe enough`,
+          detail: `${cap(issues.join('; '))}.`, at: st, fix: patch.widen || patch.tread || patch.riser ? { label: `Fix stair ${st.id}`, patch } : undefined,
         }
       : { id: `stair-${st.id}`, level: 'ok', clause: '10.16.5', title: `Stair ${st.id} is ${mm(st.width)} wide`, detail: `At least ${mm(minStair)} is needed.`, at: st })
   }
-  if (stairs(m).length && !s.riser) out.push({ id: 'riser', level: 'unknown', clause: '10.16.8', title: 'Step height is not on the plan', detail: `Enter it under We assumed. The limit is ${maxRiser(s)} mm.` })
-  if (s.storeys > 1 && !stairs(m).length) out.push({ id: 'nostair', level: 'unknown', clause: '10.16', title: 'No stairs found on the drawing', detail: 'If there is one, mark it with the Stair tool.' })
+  if (stairs(m).length && !s.riser) out.push({ id: 'riser', level: 'unknown', clause: '10.16.8', title: 'How high are the stair steps?', detail: `The drawing does not say. Measure one and type it in under We assumed. Up to ${maxRiser(s)} mm is allowed.` })
+  if (s.storeys > 1 && !stairs(m).length) out.push({ id: 'nostair', level: 'unknown', clause: '10.16', title: 'No stairs found on the drawing', detail: 'If there is one, press Correct it at the top and mark it with the Stair tool.' })
 
   // --- Doors
   const narrow = m.doors.filter((d) => d.width < minDoor - slack && m.rooms[d.a].area > 3 && m.rooms[d.b].area > 3)
   const tight = exits.filter((e) => e.kind === 'door' && e.width < minDoor - slack)
   if (narrow.length + tight.length) out.push({
     id: 'doors', level: 'fix', clause: '10.9.1.4.2', title: `${plural(narrow.length + tight.length, 'door')} too narrow`,
-    detail: `Doors on an escape route need ${mm(minDoor)} clear. The narrowest is ${mm(Math.min(...[...narrow, ...tight].map((d) => d.width)))}.`,
+    detail: `Doors on the way out must be at least ${mm(minDoor)} wide. The narrowest one here is ${mm(Math.min(...[...narrow, ...tight].map((d) => d.width)))}.`,
     at: [...tight, ...narrow][0],
     fix: { label: 'Widen to 900 mm', patch: { minDoor: narrow.length ? 0.9 : undefined, widen: tight.map((e) => ({ id: e.id, width: 0.9 })) } },
   })
@@ -351,10 +351,10 @@ export function check(m: Model, s: Settings): Finding[] {
     const place = cover(m, extinguisherReach, units)
     out.push({
       id: 'ext', level: 'fix', clause: '9.6.3.2.1.2', title: `Fire extinguishers: ${place.length} needed`,
-      detail: `Everyone must be within ${extinguisherReach} m of one. Assumes 2-A rated units.`,
-      fix: { label: `Place ${place.length}`, patch: { addEquipment: place.map((p) => ({ type: 'extinguisher' as const, x: p.x, y: p.y })) } },
+      detail: `Everyone must be able to reach one within ${extinguisherReach} m. Buy ones marked 2-A or higher.`,
+      fix: { label: `Add ${place.length} ${place.length === 1 ? 'extinguisher' : 'extinguishers'}`, patch: { addEquipment: place.map((p) => ({ type: 'extinguisher' as const, x: p.x, y: p.y })) } },
     })
-  } else out.push({ id: 'ext', level: 'ok', clause: '9.6.3.2.1.2', title: `${plural(ext.length, 'fire extinguisher')} in reach`, detail: `All floor space is within ${extinguisherReach} m.` })
+  } else out.push({ id: 'ext', level: 'ok', clause: '9.6.3.2.1.2', title: `${plural(ext.length, 'fire extinguisher')} in reach`, detail: `There is one within ${extinguisherReach} m of everywhere.` })
 
   const beside = (e: Exit) => {
     const c = e.cells[Math.floor(e.cells.length / 2)]
@@ -362,8 +362,8 @@ export function check(m: Model, s: Settings): Finding[] {
   }
   const missing = (t: EquipmentType, within: number) => exits.filter((e) => !has(t).some((q) => Math.hypot(q.x - beside(e).x, q.y - beside(e).y) <= within))
   if (exits.length && missing('sign', 1.5).length) out.push({
-    id: 'sign', level: 'fix', clause: '10.15.1.1', title: `Exit signs: ${missing('sign', 1.5).length} needed`, detail: 'Every exit must be clearly marked.',
-    fix: { label: 'Place signs', patch: { addEquipment: missing('sign', 1.5).map((e) => ({ type: 'sign' as const, ...beside(e) })) } },
+    id: 'sign', level: 'fix', clause: '10.15.1.1', title: `Exit signs: ${missing('sign', 1.5).length} needed`, detail: 'Every exit needs a lit sign, so people can find it in smoke.',
+    fix: { label: 'Add exit signs', patch: { addEquipment: missing('sign', 1.5).map((e) => ({ type: 'sign' as const, ...beside(e) })) } },
   })
   else if (exits.length) out.push({ id: 'sign', level: 'ok', clause: '10.15.1.1', title: 'Every exit has a sign', detail: 'One at each exit.' })
 
@@ -374,10 +374,10 @@ export function check(m: Model, s: Settings): Finding[] {
     for (const p of wantLight) if (!add.some((q) => Math.hypot(p.x - q.x, p.y - q.y) <= 2)) add.push(p)
     out.push({
       id: 'light', level: 'fix', clause: '10.14.1.5', title: `Emergency lights: ${add.length} needed`,
-      detail: 'Within 2 m of exits, stairs, doorways on the route and fire equipment. They must last 90 minutes.',
-      fix: { label: `Place ${add.length}`, patch: { addEquipment: add.map((p) => ({ type: 'light' as const, x: p.x, y: p.y })) } },
+      detail: 'Lights that stay on for 90 minutes when the power fails. They go near exits, stairs, doorways on the way out and fire equipment.',
+      fix: { label: `Add ${add.length} ${add.length === 1 ? 'light' : 'lights'}`, patch: { addEquipment: add.map((p) => ({ type: 'light' as const, x: p.x, y: p.y })) } },
     })
-  } else out.push({ id: 'light', level: 'ok', clause: '10.14.1.5', title: 'Emergency lights cover the route', detail: 'Brightness (10 lux) needs checking on site.' })
+  } else out.push({ id: 'light', level: 'ok', clause: '10.14.1.5', title: 'Emergency lights cover the way out', detail: 'Have their brightness checked on site. It must be at least 10 lux.' })
 
   // --- Alarm
   const gross = m.area * s.storeys
@@ -395,15 +395,15 @@ export function check(m: Model, s: Settings): Finding[] {
   const alarmPatch = (): Patch => ({ alarm: true, addEquipment: [...detectors(), ...exits.map((e) => ({ type: 'callpoint' as const, ...beside(e) }))] })
   if (!s.alarm) out.push({
     id: 'alarm', level: needAlarm ? 'critical' : 'ok', clause: alarmClause,
-    title: needAlarm ? 'Fire alarm and detection required' : 'Alarm not required by size',
-    detail: needAlarm ? 'None in this design. Detectors are laid out about 9 m apart; confirm spacing with the maker.' : 'It would still warn people sooner. Try it in a burn.',
-    fix: { label: 'Add alarm and detectors', patch: alarmPatch() },
+    title: needAlarm ? 'A fire alarm is needed' : 'A fire alarm is not required',
+    detail: needAlarm ? 'It notices smoke and warns everyone early, so they have more time to leave. We put smoke detectors about 9 m apart. Confirm that distance with the maker.' : 'A building like this may go without one, but it would still warn people sooner.',
+    fix: { label: 'Add a fire alarm', patch: alarmPatch() },
   })
   else if (missing('callpoint', 1.5).length) out.push({
-    id: 'alarm', level: 'fix', clause: '9.7.3.3.8.4', title: 'Alarm call point missing at an exit', detail: 'One is needed within 1.5 m of each exit.',
-    fix: { label: 'Place call points', patch: { addEquipment: missing('callpoint', 1.5).map((e) => ({ type: 'callpoint' as const, ...beside(e) })) } },
+    id: 'alarm', level: 'fix', clause: '9.7.3.3.8.4', title: 'An exit has no alarm button', detail: 'Each exit needs a button on the wall, at most 1.5 m away, that sets off the alarm.',
+    fix: { label: 'Add alarm buttons', patch: { addEquipment: missing('callpoint', 1.5).map((e) => ({ type: 'callpoint' as const, ...beside(e) })) } },
   })
-  else out.push({ id: 'alarm', level: 'ok', clause: alarmClause, title: 'Alarm and detection in place', detail: 'Call points at every exit.' })
+  else out.push({ id: 'alarm', level: 'ok', clause: alarmClause, title: 'A fire alarm is in place', detail: 'There is an alarm button at every exit.' })
 
   // --- Sprinklers
   const sprinkler: Record<Use, [boolean, string]> = {
@@ -416,14 +416,14 @@ export function check(m: Model, s: Settings): Finding[] {
   const [needSpr, sprClause] = highRise ? [true, '9.3.2.23.1'] as const : sprinkler[s.use]
   if (!s.sprinklers) out.push({
     id: 'sprinkler', level: needSpr ? 'critical' : 'ok', clause: sprClause,
-    title: needSpr ? 'Sprinklers required' : 'Sprinklers not required by size',
-    detail: 'Pipes in the ceiling with water heads that open by themselves above a fire. ' + (needSpr ? `Triggered by ${highRise ? 'height over 18 m' : `${plural(s.storeys, 'storey')} and ${Math.round(gross).toLocaleString('en')} m² in total`}. The layout shown is indicative.` : 'They would still limit the fire.'),
+    title: needSpr ? 'Sprinklers are needed' : 'Sprinklers are not required',
+    detail: 'Water pipes in the ceiling that spray by themselves right above a fire. ' + (needSpr ? `The code asks for them here because the building ${highRise ? 'is over 18 m tall' : `has ${plural(s.storeys, 'storey')} and ${Math.round(gross).toLocaleString('en')} m² in total`}. The layout shown is only a sketch.` : 'A building like this may go without them, but they would still keep a fire small.'),
     fix: { label: 'Add sprinklers', patch: sprinklerPatch() },
   })
-  else out.push({ id: 'sprinkler', level: 'ok', clause: sprClause, title: 'Sprinklers in place', detail: 'Pipe sizing and water supply need a designer.' })
+  else out.push({ id: 'sprinkler', level: 'ok', clause: sprClause, title: 'Sprinklers are in place', detail: 'A designer still has to work out the pipes and the water supply.' })
 
   // --- Things a plan cannot show
-  out.push({ id: 'fireproof', level: 'unknown', clause: '10.3.2.1', title: 'Fire rating of walls and stair doors', detail: 'A plan cannot show this. Check the specification.' })
+  out.push({ id: 'fireproof', level: 'unknown', clause: '10.3.2.1', title: 'Can the walls and stair doors hold back a fire?', detail: 'A drawing cannot show this. Ask the architect for their fire rating.' })
 
   const rank = { critical: 0, fix: 1, unknown: 2, ok: 3 }
   return out.sort((a, b) => rank[a.level] - rank[b.level])

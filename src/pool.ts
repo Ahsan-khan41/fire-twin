@@ -13,7 +13,8 @@ export class Pool {
   constructor(size = Math.min(6, Math.max(1, (navigator.hardwareConcurrency || 4) - 2))) { this.size = size }
 
   run: Run = (job) => this.ask({ run: job })
-  burn = (job: Omit<SimInput, 'seed' | 'record'>, repeats?: number) => this.ask<Burn>({ burn: job, repeats })
+  /** With a seed, records exactly that run. Without one, tries several and records the worst. */
+  burn = (job: Omit<SimInput, 'seed' | 'record'>, seed?: number) => this.ask<Burn>({ burn: job, seed })
 
   close() { this.closed = true; this.all.forEach((w) => w.terminate()); this.queue = [] }
 

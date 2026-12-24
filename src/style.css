@@ -206,7 +206,9 @@ summary.group:hover { color: var(--ink); }
 .takes { position: absolute; inset: 0; display: grid; }
 .takes.n2 { grid-template-columns: 1fr 1fr; gap: 2px; background: #fff; }
 .takes > div { position: relative; min-width: 0; overflow: hidden; }
-.takes .hud { top: 72px; width: 190px; gap: 10px; padding: 14px; }
+.panel { position: absolute; top: 72px; left: 12px; right: 12px; display: grid; gap: 8px; justify-items: start; pointer-events: none; }
+.panel > * { pointer-events: auto; }
+.takes .hud { position: static; width: 190px; gap: 10px; padding: 14px; }
 .clock { min-width: 46px; padding-left: 8px; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .progress { display: grid; gap: 8px; color: var(--soft); font-size: 13px; font-variant-numeric: tabular-nums; }
 progress { width: 100%; height: 6px; appearance: none; border: 0; border-radius: 3px; overflow: hidden; background: #ececef; }
@@ -308,11 +310,27 @@ aside details:has(> summary.group) + details { margin-top: -13px; }
 .where { min-height: 28px; margin-top: 8px; padding: 0 10px; font-size: 13px; }
 
 /* Before and after: one slim line each, so the building stays in view */
-.takes.n2 .hud { width: auto; padding: 7px 12px; display: flex; align-items: center; gap: 12px; font-size: 13px; white-space: nowrap; left: 12px; }
+.takes.n2 .hud { width: auto; padding: 7px 12px; display: flex; align-items: center; gap: 12px; font-size: 13px; white-space: nowrap; }
 .takes.n2 .tally { display: flex; gap: 12px; } .takes.n2 .tally li { gap: 5px; } .takes.n2 .tally b { order: 0; margin: 0; font-size: 13px; }
-.takes.n2.stacked { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; } .takes.n2.stacked > div + div .hud { top: 12px; }
+.takes.n2.stacked { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; } .takes.n2.stacked > div + div .panel { top: 12px; }
 
 .assumed summary span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .assumed form { padding: 14px 0; } .assumed .primary { margin-top: 6px; }
 .assumed summary.group::after { content: 'Change'; margin-left: 12px; } .assumed[open] > summary.group::after { content: 'Close'; }
 @media (max-width: 700px) { .moves { display: flex; } .moves.low { bottom: 100px; } }
+
+.ask .what { display: flex; gap: 14px; align-items: flex-start; } .ask .what b { display: block; margin-bottom: 4px; font-size: 15px; }
+.crop { flex: none; width: 96px; height: 96px; border-radius: 6px; border: 1px solid var(--line); background: #fff; }
+
+/* What each design has against fire */
+.gear { display: flex; flex-wrap: wrap; gap: 6px; }
+.gear > * { display: flex; align-items: center; gap: 7px; width: auto; min-height: 32px; padding: 4px 10px 4px 5px; border: 0; border-radius: 9px; background: #fffffff5; box-shadow: var(--lift); font-size: 13px; font-weight: 500; color: var(--ink); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.gear button:disabled { opacity: 1; cursor: default; }
+.gear .none { color: var(--faint); font-weight: 450; } .gear .none svg { filter: grayscale(1); opacity: .4; }
+.gear .going { color: #fff; font-weight: 600; animation: ring .8s ease-in-out infinite alternate; } .gear .going em { font-style: normal; font-weight: 450; opacity: .85; }
+.gear .alarm { --go: #d91d10; --over: #b3150a; } .gear .sprinkler { --go: #2563c9; --over: #1b4c9f; }
+.gear .going, .gear .going:active { background: var(--go); } .gear button.going:hover:not(:disabled) { background: var(--over); color: #fff; }
+.gear button:disabled:hover { background: #fffffff5; }
+@keyframes ring { from { box-shadow: 0 0 0 0 var(--go); } to { box-shadow: 0 0 0 5px color-mix(in srgb, var(--go) 28%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .gear .going { animation: none; } }
+@media (max-width: 700px) { .takes.n2 .gear > span { display: none; } }

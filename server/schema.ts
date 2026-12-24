@@ -72,12 +72,13 @@ export const work = z.strictObject({
 })
 
 const time = n.nonnegative().nullable()
-const riskMap = z.strictObject({ rooms: z.array(z.strictObject({ room: z.number().int().nonnegative(), ...at, lost: n.nonnegative(), clear: time })).min(1).max(2000), worst: z.number().int().nonnegative(), average: n.nonnegative() })
+const seed = z.number().int().positive().optional()
+const riskMap = z.strictObject({ rooms: z.array(z.strictObject({ room: z.number().int().nonnegative(), ...at, lost: n.nonnegative(), clear: time, seed })).min(1).max(2000), worst: z.number().int().nonnegative(), average: n.nonnegative() })
 /** The latest risk map of a plan, with every fix measured */
 export const risk = z.strictObject({
   key: z.string().max(20), people: n.nonnegative(), before: riskMap, after: riskMap,
-  base: z.strictObject({ lost: n.nonnegative(), clear: time }),
-  fixes: z.array(z.strictObject({ label: z.string().max(300), required: z.boolean(), lost: n.nonnegative(), clear: time })).max(100),
+  base: z.strictObject({ lost: n.nonnegative(), clear: time, seed }),
+  fixes: z.array(z.strictObject({ label: z.string().max(300), required: z.boolean(), lost: n.nonnegative(), clear: time, seed })).max(100),
   unmeasured: z.array(z.string().max(300)).max(100),
   patches: z.array(patch).max(200),
 })

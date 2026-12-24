@@ -33,7 +33,7 @@ export function BurnTable({ burns, current }: { burns: BurnSummary[]; current?: 
   const go = useNavigate()
   return (
     <table>
-      <thead><tr><th>Design</th><th>Out</th><th>Overcome</th><th>All out</th></tr></thead>
+      <thead><tr><th>Design</th><th>Out</th><th>Collapsed</th><th>All out</th></tr></thead>
       <tbody>{burns.map((b) => {
         const to = `/plans/${b.planId}/burns/${b.id}`
         return (
@@ -51,7 +51,7 @@ export function BurnTable({ burns, current }: { burns: BurnSummary[]; current?: 
 /** A burn follows a limited crowd, so a bigger one must never look as if everyone in it got out. */
 export const CrowdNote = ({ people }: { people: number }) => people > MAX_PEOPLE
   ? <p className="error">Only {MAX_PEOPLE} of the {people.toLocaleString('en')} people on this floor were simulated. Real queues at the exits would be longer, so do not read this as everyone getting out.</p> : null
-export const BURN_NOTE = 'Each burn runs 5 times with different people; ranges show the spread. This compares designs. It does not predict a real fire.'
+export const BURN_NOTE = 'Each fire is burned 5 times with people in different places. The table shows the lowest and highest result, and the replay shows the worst one. This compares designs. It does not predict a real fire.'
 
 export interface Step { label: string; state: 'done' | 'now' | 'next'; detail?: string }
 /** What the app has done by itself so far, and what is left */

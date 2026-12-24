@@ -334,10 +334,14 @@ function nearestIn(g: Grid, r: number, x: number, y: number) {
 
 export interface Burn { result: Result; runs: Summary[] }
 
-/** One recorded run for the animation, plus repeats with different people to show the spread. */
+/** The same fire with different people each time, and a recording of the worst run. */
 export function burn(input: Omit<SimInput, 'seed' | 'record'>, repeats = 4): Burn {
-  const result = simulate({ ...input, seed: 1, record: true })
-  const runs = [result.summary]
-  for (let k = 0; k < repeats; k++) runs.push(simulate({ ...input, seed: k + 2, record: false }).summary)
-  return { result, runs }
+  const runs = Array.from({ length: repeats + 1 }, (_, k) => simulate({ ...input, seed: k + 1, record: false }).summary)
+  return { result: simulate({ ...input, seed: worstRun(runs) + 1, record: true }), runs }
+}
+
+/** The run in which most people did not get out, and among equals the slowest to empty. It is the one counted and the one shown. */
+export function worstRun(runs: Summary[]) {
+  const bad = (r: Summary) => (r.people - r.out) * 1e6 + (r.clear ?? 1e5)
+  return runs.reduce((w, r, k) => (bad(r) > bad(runs[w]) ? k : w), 0)
 }

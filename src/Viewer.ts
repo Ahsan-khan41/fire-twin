@@ -6,7 +6,7 @@ import { WINDOW } from './core/hollow'
 import { badges, placeEquipment } from './equipment'
 import { floorCanvas } from './floor'
 
-export interface Scene3D { model: Model; settings: Settings; walls: Uint8Array; imgW: number; imgH: number; /** Cut the walls down to see into the rooms */ cutaway?: boolean; /** Show a symbol over each piece of equipment */ badges?: boolean }
+export interface Scene3D { model: Model; settings: Settings; walls: Uint8Array; imgW: number; imgH: number; /** Cut the walls down to see into the rooms */ cutaway?: boolean; /** Show a symbol over each piece of equipment, or without `list` only over what people use by hand */ badges?: boolean; /** Keep room on the right for the list of equipment */ list?: boolean }
 
 const LAYERS = 18
 const PEOPLE = [0x5b8def, 0xffb020, 0x22c55e, 0xef4444].map((c) => new THREE.Color(c))
@@ -29,6 +29,7 @@ export class Viewer {
   private data?: Scene3D
   private result?: Result
   private people?: THREE.InstancedMesh
+  private fallen?: THREE.InstancedMesh
   private smokeTex?: THREE.DataTexture
   private smokeMat?: THREE.ShaderMaterial
   private flames: THREE.Sprite[] = []
@@ -124,7 +125,7 @@ export class Viewer {
     const g = d.model.grid, H = d.settings.height
     const W = g.w * g.cell, D = g.h * g.cell, top = d.cutaway ? Math.min(H, CUT) : H
     this.frame = extent(d.model)
-    this.inset = d.badges ? (this.host.clientWidth > 700 ? 200 : 50) : 0
+    this.inset = d.list ? (this.host.clientWidth > 700 ? 200 : 50) : 0
     // Labels shrink with the building, or they would cover a small house.
     this.unit = Math.min(1.6, Math.max(0.3, Math.max(this.frame.w, this.frame.d) / 32))
     this.pin.scale.setScalar(Math.max(0.6, this.unit))
@@ -218,7 +219,7 @@ export class Viewer {
     })
     if (d.badges) {
       const many = new Set((['detector', 'sprinkler'] as const).filter((t) => placed.filter((q) => q.type === t).length > 40))
-      for (const b of badges(placed.filter((q) => !many.has(q.type as 'detector')))) this.building.add(b)
+      for (const b of badges(placed.filter((q) => (d.list ? !many.has(q.type as 'detector') : q.type === 'extinguisher' || q.type === 'callpoint')))) this.building.add(b)
     }
 
     const sun = this.scene.getObjectByName('sun') as THREE.DirectionalLight
@@ -460,6 +461,10 @@ export class Viewer {
     this.people = new THREE.InstancedMesh(body, new THREE.MeshStandardMaterial({ roughness: 0.6, emissive: 0x222222 }), Math.max(1, r.nPeople))
     this.people.frustumCulled = false
     this.effects.add(this.people)
+    // Anyone who collapses gets a red ring that shows through the smoke.
+    this.fallen = new THREE.InstancedMesh(new THREE.RingGeometry(0.6, 0.82, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xe5190b, side: THREE.DoubleSide, depthTest: false, transparent: true }), Math.max(1, r.nPeople))
+    this.fallen.frustumCulled = false; this.fallen.renderOrder = 25
+    this.effects.add(this.fallen)
 
     // Smoke: a stack of sheets, each drawn only where it lies above that room's smoke layer
     const tex = new THREE.DataTexture(new Uint8Array(g.w * g.h * 4), g.w, g.h, THREE.RGBAFormat)
@@ -508,13 +513,48 @@ export class Viewer {
         const a = Math.random() * 6.28, d = Math.sqrt(Math.random()) * 3
         pos.set([r.fire.x + Math.cos(a) * d, Math.random() * H, r.fire.y + Math.sin(a) * d], i * 3)
       }
-      this.spray = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(pos, 3)), new THREE.PointsMaterial({ color: 0xa8dcff, size: 0.07, transparent: true, opacity: 0.75 }))
+      this.spray = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(pos, 3)), new THREE.PointsMaterial({ color: 0xa8dcff, size: 0.07 * Math.max(1, this.unit * 1.6), transparent: true, opacity: 0.85 }))
       this.effects.add(this.spray)
     }
+    // Where the alarm was set off and where the water comes from, marked from the moment it happens
+    this.alerts = []
+    const { detected, sprinkler } = r.summary
+    if (detected !== null) this.addAlert(detected, this.source('alarm')!, 'detector', 'Alarm set off here', 0xe5190b)
+    if (sprinkler !== null) this.addAlert(sprinkler, this.source('sprinkler')!, 'sprinkler', 'Sprinkler spraying', 0x2563c9)
     this.setTime(0)
   }
 
   /** Shows the burn at time t, blending between saved frames */
+  /** The device nearest the fire, in the same room if there is one: the first to notice it */
+  source(kind: 'alarm' | 'sprinkler'): { x: number; y: number } | null {
+    const r = this.result, m = this.data?.model
+    if (!r || !m) return null
+    const g = m.grid, near = (type: string) => m.equipment.filter((e) => e.type === type)
+      .map((e) => ({ x: e.x, y: e.y, d: Math.hypot(e.x - r.fire.x, e.y - r.fire.y) + (g.room[Math.floor(e.y / g.cell) * g.w + Math.floor(e.x / g.cell)] === r.fire.room ? 0 : 1e4) })).sort((a, b) => a.d - b.d)[0]
+    // Without smoke detectors it is the water flowing to a sprinkler that rings the bell.
+    return (kind === 'alarm' && near('detector')) || near('sprinkler') || r.fire
+  }
+
+  private alerts: { from: number; group: THREE.Group; waves: THREE.Mesh[]; badge: THREE.Sprite; label: THREE.Sprite }[] = []
+  private addAlert(from: number, at: { x: number; y: number }, type: 'detector' | 'sprinkler', text: string, color: number) {
+    const group = new THREE.Group(), low = type === 'sprinkler'
+    const waves = [0, 1, 2].map(() => {
+      const w = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 56).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, depthTest: false, transparent: true }))
+      w.position.set(at.x, 0.2, at.y); w.renderOrder = 31
+      return w
+    })
+    const [badge] = badges([{ type, at: new THREE.Vector3(at.x, 0.2, at.y) }])
+    const label = makeLabel(text, at.x, 0.2, at.y, `#${color.toString(16).padStart(6, '0')}`)
+    // The alarm is named above its symbol and the sprinkler below, so both can be read when they are close together.
+    badge.center.set(0.5, low ? 1.1 : -0.1); badge.renderOrder = 33
+    label.material.sizeAttenuation = false
+    label.scale.multiplyScalar(0.026 / label.scale.y); label.center.set(0.5, low ? 2.1 : -1.05); label.renderOrder = 33
+    group.add(...waves, badge, label)
+    group.visible = false
+    this.effects.add(group)
+    this.alerts.push({ from, group, waves, badge, label })
+  }
+
   setTime(t: number) {
     const r = this.result, d = this.data
     if (!r || !d) return
@@ -529,8 +569,10 @@ export class Viewer {
       else M.makeTranslation(x, 0, y)
       mesh.setMatrixAt(p, M)
       mesh.setColorAt(p, PEOPLE[s])
+      const ring = s === 3 ? Math.max(0.8, this.unit) : 0
+      this.fallen!.setMatrixAt(p, M.makeScale(ring, ring, ring).setPosition(x, 0.2, y))
     }
-    mesh.instanceMatrix.needsUpdate = true
+    mesh.instanceMatrix.needsUpdate = this.fallen!.instanceMatrix.needsUpdate = true
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
 
     const g = d.model.grid, H = d.settings.height, px = this.smokeTex!.image.data as Uint8Array
@@ -555,6 +597,15 @@ export class Viewer {
     // Markers keep a readable size however far away the camera is, and beat so the eye finds them.
     const size = Math.max(0.6, this.camera.position.distanceTo(this.controls.target) / 45) * (1 + 0.18 * Math.sin(now * 5))
     for (const q of this.rings) q.scale.setScalar(size)
+    const far = this.camera.position.distanceTo(this.controls.target)
+    for (const a of this.alerts) {
+      a.group.visible = this.time >= a.from
+      // Slide the words sideways when they would run off the edge of the view
+      const w = a.label.scale.x * this.camera.projectionMatrix.elements[0], x = a.label.position.clone().project(this.camera).x
+      a.label.center.x = 0.5 + (Math.max(0, x + w / 2 - 0.97) - Math.max(0, -0.97 - (x - w / 2))) / w
+      a.badge.scale.setScalar(0.034 * (1 + 0.14 * Math.sin(now * 9)))
+      a.waves.forEach((w, i) => { const k = (now * 0.7 + i / a.waves.length) % 1; w.scale.setScalar(Math.max(0.5, far / 9 * k)); (w.material as THREE.MeshBasicMaterial).opacity = 0.9 * (1 - k) })
+    }
     const r = this.result
     if (!r || !this.data) return
     const Q = r.hrr[Math.min(r.hrr.length - 1, Math.floor(this.time / FRAME))] ?? 0
