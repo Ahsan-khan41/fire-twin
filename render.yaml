@@ -17,7 +17,5 @@ services:
         value: 1
       - key: MONGODB_URI
         sync: false
-      - key: APP_PASSWORD # at least 12 characters
-        sync: false
-      - key: ANTHROPIC_API_KEY # optional, only for AI
+      - key: ANTHROPIC_API_KEY # only for AI. Leave it empty: anyone with the link could spend it
         sync: false

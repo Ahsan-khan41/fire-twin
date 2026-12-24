@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { unpack } from '../src/core/pack'
 import { analysisKey, type Design } from '../src/core/risk'
 import { claudeFrom, type Claude } from './claude'
-import { gate, type Online } from './gate'
+import { gate } from './gate'
 import { engineer, explain, type EngineerEvent } from './engineer'
 import { burnPool } from './pool'
 import { readPlan } from './read'
@@ -20,7 +20,7 @@ const TYPES = ['application/pdf', 'image/png', 'image/jpeg', 'image/svg+xml', 'i
 
 class HttpError extends Error { constructor(public status: number, message: string) { super(message) } }
 
-export function createApi(db: Db, claude: () => Claude = claudeFrom, local = true, online: Online | null = null) {
+export function createApi(db: Db, claude: () => Claude = claudeFrom, local = true, hosts: string[] = []) {
   const plans = db.collection<PlanDoc>('plans'), burns = db.collection<BurnDoc>('burns')
   const risks = db.collection<z.infer<typeof risk> & { _id: string }>('risks')
   const app = db.collection<{ _id: 'app'; ai: boolean }>('settings'), runs = db.collection<EngineerRun & { _id: string }>('engineerRuns')
@@ -48,8 +48,8 @@ export function createApi(db: Db, claude: () => Claude = claudeFrom, local = tru
   const burnOut = ({ _id, recordingId, createdAt, ...b }: BurnDoc): BurnSummary => ({ id: _id, ...b, createdAt: createdAt.toISOString() })
 
   const api = express.Router()
-  api.use(gate(online))
-  api.use(async (_req, _res, next) => { await ready(); next() })
+  api.use(gate(hosts))
+  api.use(async (_req, res, next) => { res.set('Cache-Control', 'no-store'); await ready(); next() })
 
   api.get('/plans', async (_req, res) => {
     const list = await plans.find({}, { projection: { name: 1, burns: 1, createdAt: 1, updatedAt: 1, 'work.toFix': 1, 'work.lost': 1, 'work.settings.use': 1 } }).sort({ updatedAt: -1 }).limit(500).toArray()

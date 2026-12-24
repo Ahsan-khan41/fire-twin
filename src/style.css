@@ -118,10 +118,6 @@ aside > label .unit:has([type=number]) { width: 104px; } aside > label [type=ran
 .empty { padding: 72px 24px; text-align: center; background: var(--card); border: 1px solid var(--line); border-radius: 10px; color: var(--soft); }
 .loading { padding: 24px; color: var(--soft); }
 .page .loading { padding: 0; }
-.login { margin: auto; padding: 24px; width: 100%; max-width: 340px; display: grid; gap: 10px; }
-.login h1 { margin-bottom: 6px; }
-.login button { margin-top: 6px; }
-.signout { margin-left: auto; }
 .notice { margin: auto; padding: 24px; text-align: center; display: grid; gap: 10px; max-width: 480px; color: var(--soft); }
 .notice h1 { color: var(--ink); }
 .notice div { margin-top: 10px; }

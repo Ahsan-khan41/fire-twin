@@ -1,6 +1,5 @@
-import { createContext, useContext, useEffect, type ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router'
-import { api } from './api'
 import type { BurnSummary } from '../server/schema'
 import type { Outcome } from './core/risk'
 import { MAX_PEOPLE, type Summary } from './core/sim'
@@ -11,12 +10,8 @@ export const when = (iso: string) => new Date(iso).toLocaleString(undefined, { d
 
 export function useTitle(t: string) { useEffect(() => { document.title = `${t} · FireTwin` }, [t]) }
 
-/** True when the app is online and has a sign-in */
-export const SignOut = createContext(false)
-
 export function Header({ children }: { children?: ReactNode }) {
-  const online = useContext(SignOut)
-  return <header><Link to="/plans" className="brand"><img src="/favicon.svg" alt="" />FireTwin</Link>{children}{online && !children && <button className="signout" onClick={() => void api.logout().catch((e) => alert(e.message))}>Sign out</button>}</header>
+  return <header><Link to="/plans" className="brand"><img src="/favicon.svg" alt="" />FireTwin</Link>{children}</header>
 }
 
 /** A full page saying why there is nothing to show */

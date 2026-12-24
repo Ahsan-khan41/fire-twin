@@ -28,15 +28,12 @@ The app needs two free accounts: [MongoDB Atlas](https://www.mongodb.com/atlas) 
 2. **GitHub:** push this code. Render builds what is on GitHub.
 3. **Render:** choose New, then Blueprint, and pick the repository. It asks for:
    - `MONGODB_URI`: the Atlas address
-   - `APP_PASSWORD`: the password people will sign in with, at least 12 characters
-   - `ANTHROPIC_API_KEY`: only for AI. It can be left out
-4. Open the `onrender.com` address Render shows, and sign in.
+   - `ANTHROPIC_API_KEY`: leave it empty. Anyone with the link could turn on AI and spend your money
+4. Open the `onrender.com` address Render shows.
 
-- Everyone with the password can open, change and delete every plan, and turn on AI, which is billed to your key.
-- To sign everyone out, change `APP_PASSWORD`. A sign-in lasts 30 days.
+- It is public: anyone with the link can open, change and delete every plan. Do not upload private drawings, and keep a copy of any plan you need.
 - For your own domain, add it in Render and set `PUBLIC_HOST` to it.
 - The free server sleeps when nobody uses it, so the first visit is slow. The AI engineer burns on the server, so it is slow there too. Other burns run in the visitor's browser.
-- The server refuses to start online without a password.
 - Render installs exactly what `pnpm-lock.yaml` lists. After changing `package.json`, run `pnpm install --lockfile-only --ignore-workspace` in this folder and commit the file, or the build fails.
 
 ## How it is used
@@ -80,7 +77,7 @@ New exits are planned together: the fewest that bring everyone within the walkin
 | `planFiles` (GridFS) | The uploaded drawing |
 | `recordings` (GridFS) | The full burn, with the design as it was, so old burns replay the same after the plan changes |
 
-There are no user accounts. On your computer the server only answers requests from that computer. Online, everyone signs in with one shared password and sees the same plans.
+There are no user accounts. On your computer the server only answers requests from that computer. Online there is no sign-in: anyone with the link sees the same plans.
 
 ## How it works
 

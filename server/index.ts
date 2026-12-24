@@ -6,10 +6,10 @@ import express from 'express'
 import { MongoClient } from 'mongodb'
 import { createApi } from './api'
 import { databaseFrom, reachable } from './db'
-import { onlineFrom } from './gate'
+import { publicHosts } from './gate'
 
 const PORT = Number(process.env.PORT ?? 5199)
-const online = onlineFrom()
+const hosts = publicHosts()
 const where = databaseFrom(), place = where.local ? 'on this computer' : 'online'
 const client = new MongoClient(await reachable(where.uri), { serverSelectionTimeoutMS: where.local ? 2500 : 10000, ignoreUndefined: true })
 const app = express()
@@ -19,7 +19,7 @@ const server = createServer(app)
 // Lets Render see that the server is up. Says nothing about the plans.
 app.get('/healthz', (_req, res) => { res.send('ok') })
 app.use((_req, res, next) => { res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin' }); next() })
-app.use('/api', createApi(client.db(where.name), undefined, where.local, online))
+app.use('/api', createApi(client.db(where.name), undefined, where.local, hosts))
 
 // The offline text reader and its English word data, served from the installed packages.
 const from = createRequire(import.meta.url), reader = from.resolve('tesseract.js/package.json')
@@ -35,7 +35,7 @@ if (process.env.NODE_ENV === 'production') {
   app.use((await createVite({ server: { middlewareMode: true, hmr: { server } }, appType: 'spa' })).middlewares)
 }
 
-server.listen(PORT, online ? '0.0.0.0' : '127.0.0.1', () => console.log(`FireTwin: ${online ? `https://${online.hosts[0]}` : `http://localhost:${PORT}`}`))
+server.listen(PORT, hosts.length ? '0.0.0.0' : '127.0.0.1', () => console.log(`FireTwin: ${hosts.length ? `https://${hosts[0]}` : `http://localhost:${PORT}`}`))
 client.db(where.name).command({ ping: 1 }).then(() => console.log(`Database connected: ${where.name}, ${place}`), (e) => console.error(`The database ${place} cannot be reached (${(e as Error).name}). Pages will load, but nothing can be saved.`))
 
 for (const s of ['SIGINT', 'SIGTERM'] as const) process.once(s, async () => { await client.close().catch(() => {}); process.exit(0) })
