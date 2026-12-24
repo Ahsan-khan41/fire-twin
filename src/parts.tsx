@@ -1,0 +1,53 @@
+import { useEffect, type ReactNode } from 'react'
+import { Link, useNavigate } from 'react-router'
+import type { BurnSummary } from '../server/schema'
+import type { Summary } from './core/sim'
+
+export const clock = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`
+export const shortId = (id: string) => id.slice(0, 8).toUpperCase()
+export const when = (iso: string) => new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+
+export function useTitle(t: string) { useEffect(() => { document.title = `${t} · FireTwin` }, [t]) }
+
+export function Header({ children }: { children?: ReactNode }) {
+  return <header><Link to="/plans" className="brand"><img src="/favicon.svg" alt="" />FireTwin</Link>{children}</header>
+}
+
+/** A full page saying why there is nothing to show */
+export function Notice({ title, text, retry }: { title: string; text?: string; retry?: () => void }) {
+  return (
+    <div className="notice">
+      <h1>{title}</h1>
+      {text && <p>{text}</p>}
+      <div>{retry && <button onClick={retry}>Try again</button>} <Link className="button" to="/plans">All plans</Link></div>
+    </div>
+  )
+}
+
+export function range(runs: Summary[], get: (s: Summary) => number, show: (v: number) => string = String) {
+  const v = runs.map(get), a = show(Math.min(...v)), b = show(Math.max(...v))
+  return a === b ? a : `${a}–${b}`
+}
+
+export function BurnTable({ burns, current, dates }: { burns: BurnSummary[]; current?: string; dates?: boolean }) {
+  const go = useNavigate()
+  return (
+    <table>
+      <thead><tr><th>Design</th>{dates && <th>ID</th>}<th>Out</th><th>Overcome</th><th>All out</th>{dates && <th>Date</th>}</tr></thead>
+      <tbody>{burns.map((b) => {
+        const to = `/plans/${b.planId}/burns/${b.id}`
+        return (
+          <tr key={b.id} className={current === b.id ? 'on' : ''} onClick={() => go(to)}>
+            <td><Link to={to} onClick={(e) => e.stopPropagation()}>{b.n}. {b.label}</Link></td>
+            {dates && <td className="id">{shortId(b.id)}</td>}
+            <td>{range(b.runs, (r) => r.out)} of {b.runs[0].people}</td>
+            <td className={b.runs.some((r) => r.overcome) ? 'bad' : 'good'}>{range(b.runs, (r) => r.overcome)}</td>
+            <td>{b.runs.every((r) => r.clear !== null) ? range(b.runs, (r) => r.clear!, clock) : 'No'}</td>
+            {dates && <td>{when(b.createdAt)}</td>}
+          </tr>
+        )
+      })}</tbody>
+    </table>
+  )
+}
+export const BURN_NOTE = 'Each burn runs 5 times with different people; ranges show the spread. This compares designs. It does not predict a real fire.'
